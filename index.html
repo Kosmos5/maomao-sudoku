@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fbf3e7" />
+    <meta
+      name="description"
+      content="猫猫数独：每行、每列、每个颜色区域各放一只小动物，动物之间不能相邻。可选猫咪、狗狗、狐狸、熊猫等多种动物伙伴。"
+    />
+    <title>猫猫数独 · 动物方块</title>
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <!-- SVG 图标库 -->
+    <svg class="svg-defs" aria-hidden="true" focusable="false">
+      <defs>
+        <symbol id="i-settings" viewBox="0 0 24 24">
+          <path
+            d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+          />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="i-help" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.2 9a3 3 0 1 1 5.2 2c-.7.6-1.4 1-1.4 2" />
+          <path d="M12 17h.01" />
+        </symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="4" />
+          <path
+            d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+          />
+        </symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24">
+          <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+        </symbol>
+        <symbol id="i-chevron-down" viewBox="0 0 24 24">
+          <path d="m6 9 6 6 6-6" />
+        </symbol>
+        <symbol id="i-chevron-left" viewBox="0 0 24 24">
+          <path d="m15 18-6-6 6-6" />
+        </symbol>
+        <symbol id="i-chevron-right" viewBox="0 0 24 24">
+          <path d="m9 18 6-6-6-6" />
+        </symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </symbol>
+        <symbol id="i-heart" viewBox="0 0 24 24">
+          <path
+            d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"
+          />
+        </symbol>
+        <symbol id="i-close" viewBox="0 0 24 24">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24">
+          <path d="M9 14 4 9l5-5" />
+          <path d="M4 9h10a6 6 0 0 1 0 12h-3" />
+        </symbol>
+        <symbol id="i-search" viewBox="0 0 24 24">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-4.3-4.3" />
+        </symbol>
+        <symbol id="i-bulb" viewBox="0 0 24 24">
+          <path d="M9 18h6" />
+          <path d="M10 22h4" />
+          <path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z" />
+        </symbol>
+        <symbol id="i-wand" viewBox="0 0 24 24">
+          <path d="m15 4 .9 1.9 2.1.9-2.1.9L15 9.6l-.9-1.9-2.1-.9 2.1-.9L15 4z" />
+          <path d="m4 20 9-9" />
+          <path d="m17 15 .6 1.4 1.4.6-1.4.6L17 19l-.6-1.4-1.4-.6 1.4-.6L17 15z" />
+        </symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />
+          <circle cx="12" cy="12" r="3" />
+        </symbol>
+        <symbol id="i-star" viewBox="0 0 24 24">
+          <path d="m12 2.5 2.94 5.96 6.56.95-4.75 4.63 1.12 6.54L12 17.5l-5.87 3.08 1.12-6.54L2.5 9.41l6.56-.95L12 2.5z" />
+        </symbol>
+        <symbol id="i-check" viewBox="0 0 24 24">
+          <path d="m5 12.5 4.2 4.2L19 6.9" />
+        </symbol>
+        <symbol id="i-paw" viewBox="0 0 24 24">
+          <path
+            d="M12 12.4c-2.7 0-5 1.8-5 4.3 0 1.7 1.2 2.8 2.9 2.8 1 0 1.6-.4 2.1-.4s1.1.4 2.1.4c1.7 0 2.9-1.1 2.9-2.8 0-2.5-2.3-4.3-5-4.3z"
+          />
+          <ellipse cx="5.5" cy="9.8" rx="2" ry="2.7" transform="rotate(-25 5.5 9.8)" />
+          <ellipse cx="9.5" cy="5.8" rx="2" ry="2.8" transform="rotate(-8 9.5 5.8)" />
+          <ellipse cx="14.5" cy="5.8" rx="2" ry="2.8" transform="rotate(8 14.5 5.8)" />
+          <ellipse cx="18.5" cy="9.8" rx="2" ry="2.7" transform="rotate(25 18.5 9.8)" />
+        </symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24">
+          <rect x="6" y="4" width="4" height="16" rx="1" />
+          <rect x="14" y="4" width="4" height="16" rx="1" />
+        </symbol>
+        <symbol id="i-play" viewBox="0 0 24 24">
+          <path d="m7 4 13 8-13 8V4z" />
+        </symbol>
+      </defs>
+    </svg>
+
+    <main class="app" id="app">
+      <header class="topbar" aria-label="游戏顶部栏">
+        <div class="topbar-side">
+          <button class="icon-btn" id="btn-settings" type="button" aria-label="打开设置" title="设置">
+            <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
+          </button>
+          <button class="icon-btn" id="btn-help" type="button" aria-label="查看玩法说明" title="玩法说明">
+            <svg class="icon" aria-hidden="true"><use href="#i-help"></use></svg>
+          </button>
+        </div>
+
+        <div class="brand" aria-label="猫猫数独">
+          <svg class="brand-paw icon icon--solid" aria-hidden="true"><use href="#i-paw"></use></svg>
+          <span class="brand-name">猫猫数独</span>
+        </div>
+
+        <div class="topbar-side topbar-side--right">
+          <button class="icon-btn animal-btn" id="btn-animals" type="button" aria-label="切换动物伙伴" title="动物伙伴">
+            <span class="animal-btn-emoji" id="top-animal" aria-hidden="true">🐱</span>
+          </button>
+          <button class="icon-btn theme-btn" id="btn-theme" type="button" aria-label="切换到夜间模式" title="切换主题">
+            <svg class="icon" id="theme-icon" aria-hidden="true"><use href="#i-sun"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="level-header" aria-label="当前关卡">
+        <div class="level-line">
+          <button class="level-button" id="btn-levels" type="button" aria-label="选择关卡">
+            <span id="level-text">第 1 关</span>
+            <svg class="icon level-chevron" aria-hidden="true"><use href="#i-chevron-down"></use></svg>
+          </button>
+          <button class="difficulty-pill" id="btn-difficulty" type="button" data-difficulty="easy" aria-label="难度：简单，点击切换">
+            简单
+          </button>
+        </div>
+        <div class="hearts" id="hearts" role="img" aria-label="剩余 2 颗爱心"></div>
+      </section>
+
+      <section class="rules-card" aria-label="玩法规则">
+        <div class="rule">
+          <div class="mini" aria-hidden="true">
+            <i class="mc mc-yellow"></i>
+            <i class="mc mc-yellow cross"></i>
+            <i class="mc mc-orange"></i>
+            <i class="mc mc-yellow cross"></i>
+            <i class="mc mc-yellow mini-animal" data-mini-animal></i>
+            <i class="mc mc-orange cross"></i>
+            <i class="mc mc-lime cross"></i>
+            <i class="mc mc-orange cross"></i>
+            <i class="mc mc-lime"></i>
+          </div>
+          <p><span>一种颜色</span><strong>一只动物</strong></p>
+        </div>
+        <div class="rule">
+          <div class="mini" aria-hidden="true">
+            <i class="mc mc-orange"></i>
+            <i class="mc mc-orange cross"></i>
+            <i class="mc mc-slate"></i>
+            <i class="mc mc-yellow cross"></i>
+            <i class="mc mc-yellow mini-animal" data-mini-animal></i>
+            <i class="mc mc-blue cross"></i>
+            <i class="mc mc-lime"></i>
+            <i class="mc mc-teal cross"></i>
+            <i class="mc mc-lime"></i>
+          </div>
+          <p><span>每行每列</span><strong>各一只</strong></p>
+        </div>
+        <div class="rule">
+          <div class="mini" aria-hidden="true">
+            <i class="mc mc-red cross"></i>
+            <i class="mc mc-orange cross"></i>
+            <i class="mc mc-blue cross"></i>
+            <i class="mc mc-teal cross"></i>
+            <i class="mc mc-yellow mini-animal" data-mini-animal></i>
+            <i class="mc mc-pink cross"></i>
+            <i class="mc mc-purple cross"></i>
+            <i class="mc mc-lime cross"></i>
+            <i class="mc mc-slate cross"></i>
+          </div>
+          <p><span>动物之间</span><strong>不能相邻</strong></p>
+        </div>
+      </section>
+
+      <section class="status-row" aria-label="游戏状态">
+        <div class="progress-card">
+          <div class="avatar-bubble" aria-hidden="true">
+            <span id="avatar-animal">🐱</span>
+          </div>
+          <div
+            class="progress-track"
+            id="progress-track"
+            role="progressbar"
+            aria-label="已放置动物"
+            aria-valuemin="0"
+            aria-valuemax="11"
+            aria-valuenow="0"
+          >
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <div class="progress-count" aria-live="off">
+            <span id="placed-count">0</span><span class="slash">/</span><span id="total-count">11</span>
+          </div>
+        </div>
+        <div class="timer-pill" id="timer-pill" aria-live="off">
+          <span class="timer-icon" aria-hidden="true">
+            <svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg>
+          </span>
+          <span class="timer-text">
+            <span class="timer-label">剩余时间</span>
+            <strong class="timer-value" id="timer">--</strong>
+          </span>
+        </div>
+      </section>
+
+      <section class="board-shell" aria-label="棋盘">
+        <div class="board" id="board" role="grid" aria-label="猫猫数独棋盘"></div>
+      </section>
+
+      <nav class="toolbar" aria-label="游戏道具">
+        <button class="tool tool-square" id="btn-undo" type="button" aria-label="撤回上一步" title="撤回上一步">
+          <span class="tool-icon-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-undo"></use></svg>
+          </span>
+          <span class="tool-label">撤回</span>
+        </button>
+
+        <button class="tool tool-round" id="btn-find" type="button" aria-label="查找一个可以确定的格子" title="查找一个可以确定的格子">
+          <span class="tool-icon-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <span class="tool-badge" id="badge-find">3</span>
+          </span>
+          <span class="tool-label">查找</span>
+        </button>
+
+        <button class="tool tool-round" id="btn-hint" type="button" aria-label="提示一只动物的位置" title="提示一只动物的位置">
+          <span class="tool-icon-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-bulb"></use></svg>
+            <span class="tool-badge" id="badge-hint">3</span>
+          </span>
+          <span class="tool-label">提示</span>
+        </button>
+
+        <button class="tool tool-round tool-auto" id="btn-auto" type="button" aria-label="自动排除可以确定的空格" title="自动排除可以确定的空格">
+          <span class="tool-icon-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-wand"></use></svg>
+            <span class="tool-badge" id="badge-auto">3</span>
+          </span>
+          <span class="tool-label">自动排除</span>
+        </button>
+
+        <button
+          class="tool tool-square tool-colorblind"
+          id="btn-colorblind"
+          type="button"
+          aria-label="切换色盲模式"
+          aria-pressed="false"
+          title="切换色盲模式"
+        >
+          <span class="tool-icon-wrap">
+            <svg class="icon" aria-hidden="true"><use href="#i-eye"></use></svg>
+          </span>
+          <span class="tool-label">色盲模式</span>
+        </button>
+      </nav>
+    </main>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <div class="sr-only" id="sr-live" aria-live="polite"></div>
+    <div class="confetti-layer" id="confetti-layer" aria-hidden="true"></div>
+
+    <div class="loading-veil" id="loading-veil" hidden>
+      <div class="loading-card" role="status" aria-live="polite">
+        <div class="loading-spinner" aria-hidden="true">
+          <span class="loading-animal" id="loading-animal">🐱</span>
+        </div>
+        <p class="loading-title" id="loading-title">正在布置棋盘…</p>
+        <p class="loading-sub" id="loading-sub">每行、每列、每个颜色区域都会经过唯一解校验</p>
+      </div>
+    </div>
+
+    <div class="modal-root" id="modal-root" hidden>
+      <div class="modal-backdrop" data-modal-close></div>
+      <section
+        class="modal-panel"
+        id="modal-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="modal-title"
+        tabindex="-1"
+      >
+        <button class="modal-close" id="modal-close" type="button" aria-label="关闭弹窗">
+          <svg class="icon" aria-hidden="true"><use href="#i-close"></use></svg>
+        </button>
+        <div class="modal-content" id="modal-content"></div>
+      </section>
+    </div>
+
+    <noscript>
+      <div class="noscript-message">
+        猫猫数独需要启用 JavaScript 才能运行。请在浏览器设置中允许脚本后刷新页面。
+      </div>
+    </noscript>
+
+    <script src="js/core.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

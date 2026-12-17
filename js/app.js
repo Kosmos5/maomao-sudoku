@@ -1,0 +1,2504 @@
+/* ==========================================================================
+   猫猫数独 · 应用层
+   ========================================================================== */
+(function () {
+  "use strict";
+
+  const Core = window.AnimalSudokuCore;
+  if (!Core) {
+    throw new Error("AnimalSudokuCore 未加载：请确认 js/core.js 与 index.html 在同一目录下。");
+  }
+
+  const STORAGE_KEY = "maomao-sudoku-v1";
+  const MAX_LEVEL = 600;
+  const LEVELS_PER_PAGE = 30;
+  const DIFF_ORDER = ["easy", "medium", "hard"];
+  const DIFF_META = Core.DIFFICULTIES;
+
+  const ANIMALS = [
+    { id: "cat", name: "橘猫", emoji: "🐱", tint: "#ffd799" },
+    { id: "dog", name: "柴犬", emoji: "🐶", tint: "#e7c19a" },
+    { id: "fox", name: "小狐狸", emoji: "🦊", tint: "#ffb36b" },
+    { id: "rabbit", name: "小白兔", emoji: "🐰", tint: "#f8c9da" },
+    { id: "panda", name: "熊猫", emoji: "🐼", tint: "#e6e3dd" },
+    { id: "frog", name: "小青蛙", emoji: "🐸", tint: "#a9de8d" },
+    { id: "tiger", name: "小老虎", emoji: "🐯", tint: "#ffd071" },
+    { id: "bear", name: "小熊", emoji: "🐻", tint: "#d2a27b" },
+    { id: "koala", name: "考拉", emoji: "🐨", tint: "#b9c9d8" },
+    { id: "owl", name: "猫头鹰", emoji: "🦉", tint: "#cda780" },
+    { id: "penguin", name: "小企鹅", emoji: "🐧", tint: "#a8bed5" },
+    { id: "pig", name: "小猪", emoji: "🐷", tint: "#ffc0ce" },
+  ];
+  const ANIMAL_MAP = new Map(
+    ANIMALS.map(function (animal) {
+      return [animal.id, animal];
+    })
+  );
+
+  const state = {
+    store: null,
+    settings: null,
+    progress: null,
+    puzzle: null,
+    difficulty: "easy",
+    level: 1,
+    n: 0,
+    regions: null,
+    solution: null,
+    solutionSet: new Set(),
+    board: null,
+    cells: [],
+    status: "idle",
+    loading: false,
+    loadingToken: 0,
+    runId: 0,
+    hearts: 0,
+    maxHearts: 0,
+    hintsLeft: 0,
+    findsLeft: 0,
+    autosLeft: 0,
+    totalSeconds: 0,
+    secondsLeft: 0,
+    lastTick: 0,
+    history: [],
+    mistakes: 0,
+    hintsUsed: 0,
+    findsUsed: 0,
+    autosUsed: 0,
+    modalOpen: false,
+    currentModal: null,
+    lastFocusedElement: null,
+    currentAnimal: null,
+    findTarget: null,
+    cellCooldown: null,
+    dragState: null,
+    pointerClickIgnoreUntil: 0,
+    lastPointerEndAt: 0,
+    lastPointerType: null,
+    pendingTimers: [],
+    toastTimer: null,
+    lastFailReason: null,
+    outcomePending: false,
+    levelPicker: { difficulty: "easy", page: 1 },
+    initialized: false,
+  };
+
+  const els = {};
+  const puzzleCache = new Map();
+  const reducedMotion =
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const pointerEventsSupported = typeof window.PointerEvent === "function";
+  const POINTER_CLICK_IGNORE_MS = 200;
+
+  let audioContext = null;
+
+  // ---------------------------------------------------------------------------
+  // 存储
+  // ---------------------------------------------------------------------------
+
+  function createDefaultStore() {
+    return {
+      version: 1,
+      settings: {
+        animal: "cat",
+        randomAnimal: false,
+        sound: true,
+        theme: "light",
+        colorblind: false,
+      },
+      progress: { easy: {}, medium: {}, hard: {} },
+      // 首次打开直接展示与参考图一致的第 195 关 · 困难（11×11）。
+      current: { difficulty: "hard", level: 195 },
+      seenTip: false,
+    };
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function loadStore() {
+    const defaults = createDefaultStore();
+    let parsed = null;
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) parsed = JSON.parse(raw);
+    } catch (error) {
+      parsed = null;
+    }
+    if (!parsed || typeof parsed !== "object") return defaults;
+
+    if (parsed.settings && typeof parsed.settings === "object") {
+      const settings = parsed.settings;
+      if (typeof settings.animal === "string" && ANIMAL_MAP.has(settings.animal)) {
+        defaults.settings.animal = settings.animal;
+      }
+      ["randomAnimal", "sound", "colorblind"].forEach(function (key) {
+        if (typeof settings[key] === "boolean") defaults.settings[key] = settings[key];
+      });
+      if (settings.theme === "dark" || settings.theme === "light") {
+        defaults.settings.theme = settings.theme;
+      }
+    }
+
+    if (parsed.progress && typeof parsed.progress === "object") {
+      DIFF_ORDER.forEach(function (difficulty) {
+        const source = parsed.progress[difficulty];
+        if (!source || typeof source !== "object") return;
+        Object.keys(source).forEach(function (levelKey) {
+          const level = Number(levelKey);
+          const record = source[levelKey];
+          if (!Number.isInteger(level) || level < 1 || level > MAX_LEVEL) return;
+          if (!record || typeof record !== "object") return;
+          const stars = Number(record.stars);
+          const bestTime = Number(record.bestTime);
+          if (!Number.isFinite(stars) || stars < 1) return;
+          defaults.progress[difficulty][String(level)] = {
+            stars: clamp(Math.round(stars), 1, 3),
+            bestTime: Number.isFinite(bestTime) ? Math.max(0, Math.round(bestTime)) : 0,
+          };
+        });
+      });
+    }
+
+    if (parsed.current && typeof parsed.current === "object") {
+      const difficulty = parsed.current.difficulty;
+      const level = Number(parsed.current.level);
+      if (DIFF_META[difficulty] && Number.isInteger(level) && level >= 1 && level <= MAX_LEVEL) {
+        defaults.current = { difficulty: difficulty, level: level };
+      }
+    }
+
+    defaults.seenTip = parsed.seenTip === true;
+    return defaults;
+  }
+
+  function saveStore() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state.store));
+    } catch (error) {
+      // 离线或隐私模式下 localStorage 可能不可用，游戏本身仍可继续。
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // DOM 收集与通用工具
+  // ---------------------------------------------------------------------------
+
+  function cacheElements() {
+    const ids = {
+      app: "app",
+      board: "board",
+      hearts: "hearts",
+      btnSettings: "btn-settings",
+      btnHelp: "btn-help",
+      btnAnimals: "btn-animals",
+      btnTheme: "btn-theme",
+      topAnimal: "top-animal",
+      themeIcon: "theme-icon",
+      btnLevels: "btn-levels",
+      levelText: "level-text",
+      btnDifficulty: "btn-difficulty",
+      progressTrack: "progress-track",
+      progressFill: "progress-fill",
+      placedCount: "placed-count",
+      totalCount: "total-count",
+      timerPill: "timer-pill",
+      timer: "timer",
+      avatarAnimal: "avatar-animal",
+      toolbar: null,
+      btnUndo: "btn-undo",
+      btnFind: "btn-find",
+      btnHint: "btn-hint",
+      btnAuto: "btn-auto",
+      btnColorblind: "btn-colorblind",
+      badgeFind: "badge-find",
+      badgeHint: "badge-hint",
+      badgeAuto: "badge-auto",
+      loadingVeil: "loading-veil",
+      loadingAnimal: "loading-animal",
+      loadingTitle: "loading-title",
+      loadingSub: "loading-sub",
+      toast: "toast",
+      srLive: "sr-live",
+      confettiLayer: "confetti-layer",
+      modalRoot: "modal-root",
+      modalPanel: "modal-panel",
+      modalClose: "modal-close",
+      modalContent: "modal-content",
+    };
+    Object.keys(ids).forEach(function (key) {
+      els[key] = document.getElementById(ids[key]);
+    });
+    els.miniAnimals = Array.from(document.querySelectorAll("[data-mini-animal]"));
+    els.metaTheme = document.querySelector('meta[name="theme-color"]');
+    els.toolbar = document.querySelector(".toolbar");
+  }
+
+  function icon(name, extraClass) {
+    return (
+      '<svg class="icon' +
+      (extraClass ? " " + extraClass : "") +
+      '" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-' +
+      name +
+      '"></use></svg>'
+    );
+  }
+
+  function starMarkup(stars, className) {
+    let out = "";
+    for (let i = 0; i < 3; i += 1) {
+      out +=
+        '<svg class="' +
+        className +
+        (i < stars ? " is-on" : "") +
+        '" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-star"></use></svg>';
+    }
+    return out;
+  }
+
+  function formatDuration(totalSeconds) {
+    const seconds = Math.max(0, Math.round(totalSeconds));
+    const minutes = Math.floor(seconds / 60);
+    const rest = seconds % 60;
+    return minutes + ":" + String(rest).padStart(2, "0");
+  }
+
+  function formatTimer(seconds) {
+    return String(Math.max(0, Math.ceil(seconds)));
+  }
+
+  function normalizeAnimal(value) {
+    return ANIMAL_MAP.get(value) || ANIMALS[0];
+  }
+
+  function getAnimalFor(difficulty, level) {
+    if (state.settings && state.settings.randomAnimal) {
+      const index = Core.hashString("animal:" + difficulty + ":" + level) % ANIMALS.length;
+      return ANIMALS[index];
+    }
+    return normalizeAnimal(state.settings ? state.settings.animal : "cat");
+  }
+
+  function getCell(r, c) {
+    return els.board.children[r * state.n + c];
+  }
+
+  function announce(message) {
+    if (!els.srLive) return;
+    els.srLive.textContent = "";
+    window.setTimeout(function () {
+      if (els.srLive) els.srLive.textContent = message;
+    }, 20);
+  }
+
+  function clearPendingTimers() {
+    for (let i = 0; i < state.pendingTimers.length; i += 1) {
+      window.clearTimeout(state.pendingTimers[i]);
+    }
+    state.pendingTimers = [];
+  }
+
+  function rememberTimer(id) {
+    state.pendingTimers.push(id);
+    return id;
+  }
+
+  function syncAppInert() {
+    if (!els.app) return;
+    if (state.modalOpen || state.loading) {
+      els.app.setAttribute("inert", "");
+    } else {
+      els.app.removeAttribute("inert");
+    }
+  }
+
+  function afterPaint() {
+    return new Promise(function (resolve) {
+      window.requestAnimationFrame(function () {
+        window.requestAnimationFrame(function () {
+          resolve();
+        });
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 音效
+  // ---------------------------------------------------------------------------
+
+  function getAudioContext() {
+    if (audioContext) return audioContext;
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    try {
+      audioContext = new Ctor();
+      return audioContext;
+    } catch (error) {
+      audioContext = null;
+      return null;
+    }
+  }
+
+  function audioTone(freq, startOffset, duration, type, volume) {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    try {
+      if (ctx.state === "suspended") ctx.resume();
+      const start = ctx.currentTime + Math.max(0, startOffset);
+      const oscillator = ctx.createOscillator();
+      const gain = ctx.createGain();
+      oscillator.type = type || "sine";
+      oscillator.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(volume || 0.03, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+      oscillator.connect(gain);
+      gain.connect(ctx.destination);
+      oscillator.start(start);
+      oscillator.stop(start + duration + 0.03);
+    } catch (error) {
+      // 音效失败不影响游戏。
+    }
+  }
+
+  function playSound(name) {
+    if (!state.settings || !state.settings.sound) return;
+    if (name === "mark") {
+      audioTone(520, 0, 0.045, "triangle", 0.02);
+    } else if (name === "remove") {
+      audioTone(300, 0, 0.055, "sine", 0.022);
+    } else if (name === "place") {
+      audioTone(523.25, 0, 0.11, "sine", 0.04);
+      audioTone(783.99, 0.075, 0.14, "sine", 0.033);
+    } else if (name === "wrong") {
+      audioTone(210, 0, 0.15, "sawtooth", 0.022);
+      audioTone(160, 0.12, 0.18, "sawtooth", 0.022);
+    } else if (name === "tool") {
+      audioTone(740, 0, 0.07, "triangle", 0.03);
+      audioTone(988, 0.06, 0.09, "triangle", 0.022);
+    } else if (name === "hint") {
+      audioTone(587.33, 0, 0.1, "sine", 0.035);
+      audioTone(880, 0.08, 0.14, "sine", 0.03);
+    } else if (name === "win") {
+      [523.25, 659.25, 783.99, 1046.5].forEach(function (freq, index) {
+        audioTone(freq, index * 0.11, 0.25, "sine", 0.04);
+      });
+      audioTone(1318.51, 0.5, 0.42, "triangle", 0.026);
+    } else if (name === "fail") {
+      [392, 329.63, 261.63].forEach(function (freq, index) {
+        audioTone(freq, index * 0.14, 0.25, "sine", 0.03);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 提示条 / 彩纸
+  // ---------------------------------------------------------------------------
+
+  function hideToast() {
+    if (!els.toast) return;
+    els.toast.classList.remove("is-visible");
+    if (state.toastTimer) {
+      window.clearTimeout(state.toastTimer);
+      state.toastTimer = null;
+    }
+  }
+
+  function positionToast() {
+    if (!els.toast || !els.toolbar) return;
+    const rect = els.toolbar.getBoundingClientRect();
+    if (rect.top > 0 && rect.top < window.innerHeight) {
+      // 固定定位的提示条要避开底部道具栏，否则会挡住道具名称。
+      els.toast.style.bottom = Math.max(12, window.innerHeight - rect.top + 10) + "px";
+    } else {
+      els.toast.style.bottom = "";
+    }
+  }
+
+  function showToast(message, duration) {
+    if (!els.toast) return;
+    if (state.toastTimer) window.clearTimeout(state.toastTimer);
+    els.toast.textContent = message;
+    els.toast.classList.add("is-visible");
+    positionToast();
+    state.toastTimer = window.setTimeout(function () {
+      els.toast.classList.remove("is-visible");
+      state.toastTimer = null;
+    }, duration || 2300);
+  }
+
+  function spawnConfetti() {
+    if (reducedMotion || !els.confettiLayer) return;
+    els.confettiLayer.innerHTML = "";
+    const colors = Core.REGION_COLORS;
+    const emojis = [state.currentAnimal ? state.currentAnimal.emoji : "🐱", "✨", "⭐", "🎉"];
+    const total = 28;
+    for (let i = 0; i < total; i += 1) {
+      const piece = document.createElement("span");
+      const isDot = Math.random() < 0.58;
+      piece.className = "confetti" + (isDot ? " is-dot" : "");
+      piece.style.left = Math.random() * 100 + "%";
+      const size = isDot ? 7 + Math.random() * 10 : 16 + Math.random() * 16;
+      piece.style.setProperty("--size", size.toFixed(1) + "px");
+      piece.style.setProperty("--duration", (2.3 + Math.random() * 1.2).toFixed(2) + "s");
+      piece.style.setProperty("--delay", (Math.random() * 0.45).toFixed(2) + "s");
+      piece.style.setProperty("--drift", (Math.random() * 180 - 90).toFixed(1) + "px");
+      piece.style.setProperty("--rotate", (Math.random() * 160 - 80).toFixed(1) + "deg");
+      if (isDot) {
+        piece.style.setProperty("--color", colors[Math.floor(Math.random() * colors.length)]);
+      } else {
+        piece.textContent = emojis[Math.floor(Math.random() * emojis.length)];
+        piece.style.setProperty("--size", size.toFixed(1) + "px");
+      }
+      els.confettiLayer.appendChild(piece);
+    }
+    window.setTimeout(function () {
+      if (els.confettiLayer) els.confettiLayer.innerHTML = "";
+    }, 4200);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 主题 / 动物 / 色盲
+  // ---------------------------------------------------------------------------
+
+  function updateThemeIcon() {
+    const use = els.themeIcon ? els.themeIcon.querySelector("use") : null;
+    if (!use) return;
+    use.setAttribute("href", state.settings.theme === "dark" ? "#i-moon" : "#i-sun");
+    if (els.btnTheme) {
+      els.btnTheme.setAttribute(
+        "aria-label",
+        state.settings.theme === "dark" ? "切换到日间模式" : "切换到夜间模式"
+      );
+      els.btnTheme.title = state.settings.theme === "dark" ? "切换到日间模式" : "切换到夜间模式";
+    }
+  }
+
+  function setTheme(theme, options) {
+    const opts = options || {};
+    const value = theme === "dark" ? "dark" : "light";
+    state.settings.theme = value;
+    document.documentElement.dataset.theme = value;
+    if (els.metaTheme) els.metaTheme.setAttribute("content", value === "dark" ? "#1d1814" : "#fbf3e7");
+    updateThemeIcon();
+    const checkbox = document.getElementById("pref-theme");
+    if (checkbox) checkbox.checked = value === "dark";
+    if (opts.persist !== false) saveStore();
+  }
+
+  function setColorblind(value, options) {
+    const opts = options || {};
+    const on = !!value;
+    state.settings.colorblind = on;
+    document.body.classList.toggle("colorblind", on);
+    if (els.btnColorblind) {
+      els.btnColorblind.setAttribute("aria-pressed", on ? "true" : "false");
+      els.btnColorblind.setAttribute(
+        "aria-label",
+        on ? "色盲模式已开启，点击关闭" : "切换色盲模式"
+      );
+      els.btnColorblind.title = on ? "色盲模式已开启" : "色盲模式";
+    }
+    const checkbox = document.getElementById("pref-colorblind");
+    if (checkbox) checkbox.checked = on;
+    if (opts.persist !== false) saveStore();
+    if (!opts.silent && state.puzzle) {
+      showToast(on ? "色盲模式已开启：每个格子显示区域编号" : "色盲模式已关闭");
+    }
+  }
+
+  function updateAnimalSelectionInModal() {
+    if (!state.currentAnimal) return;
+    const options = els.modalContent ? els.modalContent.querySelectorAll(".animal-option") : [];
+    options.forEach(function (button) {
+      const selected = button.dataset.animalId === state.currentAnimal.id;
+      button.classList.toggle("is-selected", selected);
+      button.setAttribute("aria-pressed", selected ? "true" : "false");
+    });
+    const note = els.modalContent ? els.modalContent.querySelector(".animal-options__note") : null;
+    if (note) {
+      note.textContent =
+        "点击即可替换棋盘上的棋子；当前是 " +
+        state.currentAnimal.emoji +
+        " " +
+        state.currentAnimal.name +
+        "。";
+    }
+    const randomInput = document.getElementById("pref-random");
+    if (randomInput) randomInput.checked = !!state.settings.randomAnimal;
+  }
+
+  function applyAnimalVisuals() {
+    const animal = state.currentAnimal || normalizeAnimal(state.settings.animal);
+    if (!animal) return;
+    if (els.topAnimal) els.topAnimal.textContent = animal.emoji;
+    if (els.avatarAnimal) els.avatarAnimal.textContent = animal.emoji;
+    if (els.loadingAnimal) els.loadingAnimal.textContent = animal.emoji;
+    if (els.app) els.app.style.setProperty("--animal-tint", animal.tint);
+    if (els.btnAnimals) {
+      els.btnAnimals.setAttribute("aria-label", "切换动物伙伴，当前" + animal.name);
+      els.btnAnimals.title = "动物伙伴：" + animal.name;
+    }
+    els.miniAnimals.forEach(function (span) {
+      span.textContent = animal.emoji;
+    });
+    if (els.board) {
+      const animalSpans = els.board.querySelectorAll(".cell-animal");
+      animalSpans.forEach(function (span) {
+        span.textContent = animal.emoji;
+      });
+    }
+    updateAllCellAria();
+    updateAnimalSelectionInModal();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 顶部标题 / 爱心 / 进度 / 倒计时 / 道具按钮
+  // ---------------------------------------------------------------------------
+
+  function updateLevelHeader() {
+    if (!els.levelText) return;
+    const cfg = DIFF_META[state.difficulty] || DIFF_META.easy;
+    const n = Core.nForLevel(state.difficulty, state.level);
+    els.levelText.textContent = "第 " + state.level + " 关";
+    els.btnLevels.setAttribute(
+      "aria-label",
+      "选择关卡，当前第 " + state.level + " 关，" + cfg.label + "难度"
+    );
+    els.btnDifficulty.textContent = cfg.label;
+    els.btnDifficulty.dataset.difficulty = state.difficulty;
+    els.btnDifficulty.setAttribute(
+      "aria-label",
+      "难度：" + cfg.label + "，棋盘 " + n + "×" + n + "，点击切换"
+    );
+    document.title = "第 " + state.level + " 关 · " + cfg.label + " · 猫猫数独";
+  }
+
+  function renderHearts() {
+    if (!els.hearts) return;
+    if (!state.puzzle) {
+      els.hearts.innerHTML = "";
+      return;
+    }
+    let markup = "";
+    for (let i = 0; i < state.maxHearts; i += 1) {
+      const lost = i >= state.hearts;
+      markup +=
+        '<span class="heart' +
+        (lost ? " is-lost" : "") +
+        '" data-heart-index="' +
+        i +
+        '">' +
+        icon("heart", "icon--solid") +
+        "</span>";
+    }
+    els.hearts.innerHTML = markup;
+    els.hearts.setAttribute(
+      "aria-label",
+      "剩余 " + state.hearts + " 颗爱心，共 " + state.maxHearts + " 颗"
+    );
+    if (state.hearts < state.maxHearts) {
+      const lostHeart = els.hearts.children[state.hearts];
+      if (lostHeart) lostHeart.classList.add("is-breaking");
+    }
+  }
+
+  function countPlacedAnimals() {
+    if (!state.board) return 0;
+    let count = 0;
+    for (let r = 0; r < state.n; r += 1) {
+      for (let c = 0; c < state.n; c += 1) {
+        if (state.board[r][c] === 1) count += 1;
+      }
+    }
+    return count;
+  }
+
+  function updateProgressUI() {
+    if (!els.progressFill) return;
+    if (!state.puzzle) {
+      els.progressFill.style.width = "0%";
+      els.placedCount.textContent = "0";
+      els.totalCount.textContent = "--";
+      return;
+    }
+    const placed = countPlacedAnimals();
+    const ratio = state.n > 0 ? placed / state.n : 0;
+    els.progressFill.style.width = Math.round(ratio * 100) + "%";
+    els.placedCount.textContent = String(placed);
+    els.totalCount.textContent = String(state.n);
+    els.progressTrack.setAttribute("aria-valuemax", String(state.n));
+    els.progressTrack.setAttribute("aria-valuenow", String(placed));
+    els.progressTrack.setAttribute(
+      "aria-valuetext",
+      "已放置 " + placed + " / " + state.n + " 只" + state.currentAnimal.name
+    );
+  }
+
+  function updateTimerUI() {
+    if (!els.timer) return;
+    if (!state.puzzle) {
+      els.timer.textContent = "--";
+      els.timerPill.classList.remove("is-low");
+      return;
+    }
+    els.timer.textContent = formatTimer(state.secondsLeft);
+    els.timerPill.classList.toggle(
+      "is-low",
+      state.status === "playing" && Math.ceil(state.secondsLeft) <= 30
+    );
+  }
+
+  function setBadge(element, value) {
+    if (!element) return;
+    element.textContent = String(value);
+    element.classList.toggle("is-empty", value <= 0);
+  }
+
+  function updateTools() {
+    if (!els.btnUndo) return;
+    const active = state.status === "playing" && !state.loading && !!state.puzzle;
+    els.btnUndo.disabled = !(active && state.history.length > 0);
+    els.btnFind.disabled = !(active && state.findsLeft > 0);
+    els.btnHint.disabled = !(active && state.hintsLeft > 0);
+    els.btnAuto.disabled = !(active && state.autosLeft > 0);
+    els.btnColorblind.disabled = !active;
+    setBadge(els.badgeFind, state.findsLeft);
+    setBadge(els.badgeHint, state.hintsLeft);
+    setBadge(els.badgeAuto, state.autosLeft);
+    els.btnUndo.title = "撤回上一步（Ctrl+Z）";
+    els.btnFind.title = active
+      ? "查找一个可以确定的格子（剩余 " + state.findsLeft + " 次）"
+      : "查找一个可以确定的格子";
+    els.btnHint.title = active
+      ? "提示一只动物的位置（剩余 " + state.hintsLeft + " 次）"
+      : "提示一只动物的位置";
+    els.btnAuto.title = active
+      ? "自动排除可以确定的空格（剩余 " + state.autosLeft + " 次）"
+      : "自动排除可以确定的空格";
+  }
+
+  // ---------------------------------------------------------------------------
+  // 棋盘绘制与尺寸
+  // ---------------------------------------------------------------------------
+
+  function regionColor(region) {
+    return Core.REGION_COLORS[region % Core.REGION_COLORS.length];
+  }
+
+  function cellStateText(value) {
+    if (value === 1) return "一只" + state.currentAnimal.name;
+    if (value === 2) return "叉号";
+    return "空白";
+  }
+
+  function updateCellAria(cell) {
+    if (!cell) return;
+    const r = Number(cell.dataset.r);
+    const c = Number(cell.dataset.c);
+    const region = Number(cell.dataset.region) + 1;
+    const value = state.board ? state.board[r][c] : 0;
+    cell.setAttribute(
+      "aria-label",
+      "第 " + (r + 1) + " 行，第 " + (c + 1) + " 列，第 " + region + " 区域，" + cellStateText(value)
+    );
+    cell.setAttribute("aria-rowindex", String(r + 1));
+    cell.setAttribute("aria-colindex", String(c + 1));
+  }
+
+  function updateAllCellAria() {
+    if (!els.board) return;
+    const cells = els.board.querySelectorAll(".cell");
+    cells.forEach(updateCellAria);
+  }
+
+  function updateBoardSizing() {
+    if (!els.board || !state.puzzle || !state.n) return;
+    const width = els.board.clientWidth;
+    if (!width) return;
+    const style = window.getComputedStyle(els.board);
+    const padding = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const gap = parseFloat(style.columnGap) || 3;
+    const inner = width - padding;
+    const cellSize = (inner - gap * (state.n - 1)) / state.n;
+    const fontSize = clamp(cellSize * 0.64, 11, 38);
+    els.board.style.setProperty("--cell-animal-size", fontSize.toFixed(2) + "px");
+  }
+
+  function renderBoard() {
+    if (!els.board) return;
+    const n = state.n;
+    const fragment = document.createDocumentFragment();
+    state.cells = [];
+    els.board.style.setProperty("--n", String(n));
+    els.board.setAttribute("aria-rowcount", String(n));
+    els.board.setAttribute("aria-colcount", String(n));
+    els.board.innerHTML = "";
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c < n; c += 1) {
+        const region = state.regions[r][c];
+        const cell = document.createElement("button");
+        cell.type = "button";
+        cell.className = "cell enter";
+        cell.id = "cell-" + r + "-" + c;
+        cell.dataset.r = String(r);
+        cell.dataset.c = String(c);
+        cell.dataset.region = String(region);
+        cell.dataset.state = "empty";
+        cell.style.setProperty("--region-color", regionColor(region));
+        cell.style.setProperty("--i", String(r * n + c));
+        cell.tabIndex = r === 0 && c === 0 ? 0 : -1;
+        cell.setAttribute("role", "gridcell");
+
+        const x = document.createElement("span");
+        x.className = "cell-x";
+        x.setAttribute("aria-hidden", "true");
+
+        const animal = document.createElement("span");
+        animal.className = "cell-animal";
+        animal.setAttribute("aria-hidden", "true");
+        animal.textContent = state.currentAnimal.emoji;
+
+        const number = document.createElement("span");
+        number.className = "cell-no";
+        number.setAttribute("aria-hidden", "true");
+        number.textContent = String(region + 1);
+
+        cell.appendChild(x);
+        cell.appendChild(animal);
+        cell.appendChild(number);
+        updateCellAria(cell);
+        fragment.appendChild(cell);
+        state.cells.push(cell);
+      }
+    }
+    els.board.appendChild(fragment);
+    updateBoardSizing();
+    // animationend 是主清理路径；这个定时器只作为低性能/异常环境下的兜底。
+    window.setTimeout(function () {
+      const entering = els.board.querySelectorAll(".cell.enter");
+      entering.forEach(function (cell) {
+        cell.classList.remove("enter");
+      });
+    }, 1300);
+  }
+
+  function clearFindTarget() {
+    if (!state.findTarget) return;
+    const key = state.findTarget.r + "-" + state.findTarget.c;
+    const cell = document.getElementById("cell-" + key);
+    if (cell) cell.classList.remove("find-target");
+    state.findTarget = null;
+  }
+
+  function paintCell(r, c, value) {
+    state.board[r][c] = value;
+    const cell = getCell(r, c);
+    if (!cell) return;
+    cell.dataset.state = value === 1 ? "animal" : value === 2 ? "x" : "empty";
+    if (value === 1) {
+      const animalSpan = cell.querySelector(".cell-animal");
+      if (animalSpan) animalSpan.textContent = state.currentAnimal.emoji;
+    }
+    updateCellAria(cell);
+  }
+
+  function renderBoardFromModel() {
+    for (let r = 0; r < state.n; r += 1) {
+      for (let c = 0; c < state.n; c += 1) {
+        const cell = getCell(r, c);
+        if (!cell) continue;
+        const value = state.board[r][c];
+        cell.dataset.state = value === 1 ? "animal" : value === 2 ? "x" : "empty";
+        if (value === 1) {
+          const animalSpan = cell.querySelector(".cell-animal");
+          if (animalSpan) animalSpan.textContent = state.currentAnimal.emoji;
+        }
+        updateCellAria(cell);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 玩家操作
+  // ---------------------------------------------------------------------------
+
+  function pushHistory() {
+    state.history.push(Core.cloneMatrix(state.board));
+    if (state.history.length > 250) state.history.shift();
+  }
+
+  function placedStars() {
+    const list = [];
+    if (!state.board) return list;
+    for (let r = 0; r < state.n; r += 1) {
+      for (let c = 0; c < state.n; c += 1) {
+        if (state.board[r][c] === 1) list.push({ r: r, c: c });
+      }
+    }
+    return list;
+  }
+
+  function afterBoardChange() {
+    updateProgressUI();
+    updateTools();
+  }
+
+  function handleCellTap(r, c) {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    const now = performance.now();
+    if (
+      state.cellCooldown &&
+      state.cellCooldown.r === r &&
+      state.cellCooldown.c === c &&
+      now < state.cellCooldown.until
+    ) {
+      return;
+    }
+    clearFindTarget();
+    const current = state.board[r][c];
+    if (current === 0) {
+      pushHistory();
+      paintCell(r, c, 2);
+      playSound("mark");
+      afterBoardChange();
+    } else if (current === 2) {
+      attemptAnimalPlacement(r, c, false);
+    } else if (current === 1) {
+      pushHistory();
+      paintCell(r, c, 0);
+      playSound("remove");
+      afterBoardChange();
+    }
+  }
+
+  function handleCellContext(r, c) {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    const now = performance.now();
+    if (
+      state.cellCooldown &&
+      state.cellCooldown.r === r &&
+      state.cellCooldown.c === c &&
+      now < state.cellCooldown.until
+    ) {
+      return;
+    }
+    clearFindTarget();
+    const current = state.board[r][c];
+    if (current === 1) {
+      pushHistory();
+      paintCell(r, c, 0);
+      playSound("remove");
+      afterBoardChange();
+      return;
+    }
+    if (current === 0) {
+      pushHistory();
+      if (state.solutionSet.has(Core.cellKey(r, c))) {
+        paintCell(r, c, 1);
+        playSound("place");
+        afterBoardChange();
+        checkForWin();
+        return;
+      }
+      paintCell(r, c, 2);
+      loseHeartForMistake(r, c, true);
+      return;
+    }
+    attemptAnimalPlacement(r, c, false);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 按住滑动连续标 ×
+  // ---------------------------------------------------------------------------
+
+  function boardIsInteractive() {
+    return state.status === "playing" && !state.loading && !state.modalOpen;
+  }
+
+  function cellAtClientPoint(clientX, clientY) {
+    const element = document.elementFromPoint(clientX, clientY);
+    if (!element || typeof element.closest !== "function") return null;
+    const cell = element.closest(".cell");
+    if (!cell || !els.board.contains(cell)) return null;
+    return cell;
+  }
+
+  function addDragX(cell, drag) {
+    const r = Number(cell.dataset.r);
+    const c = Number(cell.dataset.c);
+    if (!state.board || state.board[r][c] !== 0) return;
+    if (!drag.snapshotPushed) {
+      pushHistory();
+      drag.snapshotPushed = true;
+    }
+    paintCell(r, c, 2);
+    drag.changed = true;
+    drag.paintedCount += 1;
+    if (!drag.soundPlayed) {
+      drag.soundPlayed = true;
+      playSound("mark");
+    }
+  }
+
+  function paintDragPath(drag, x0, y0, x1, y1) {
+    const distance = Math.hypot(x1 - x0, y1 - y0);
+    const steps = Math.max(1, Math.min(80, Math.ceil(distance / 4)));
+    for (let i = 0; i <= steps; i += 1) {
+      const t = i / steps;
+      const cell = cellAtClientPoint(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t);
+      if (cell) addDragX(cell, drag);
+    }
+  }
+
+  function clearBoardDrag(drag) {
+    if (!drag) return;
+    els.board.classList.remove("is-x-painting");
+    if (state.dragState === drag) state.dragState = null;
+  }
+
+  function cancelBoardDrag() {
+    const drag = state.dragState;
+    if (!drag) return;
+    clearBoardDrag(drag);
+  }
+
+  function handleBoardPointerDown(event) {
+    state.lastPointerType = event.pointerType || "mouse";
+    if (!pointerEventsSupported) return;
+    if (event.isPrimary === false) return;
+    if (!boardIsInteractive()) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    // Mac 的 Ctrl + 点击代表右键菜单，不进入滑动模式。
+    if (event.ctrlKey) return;
+    if (state.dragState) return;
+    const cell =
+      event.target && typeof event.target.closest === "function"
+        ? event.target.closest(".cell")
+        : null;
+    if (!cell || !els.board.contains(cell)) return;
+
+    const drag = {
+      pointerId: event.pointerId,
+      pointerType: event.pointerType || "mouse",
+      startCell: cell,
+      startX: event.clientX,
+      startY: event.clientY,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      dragging: false,
+      changed: false,
+      snapshotPushed: false,
+      soundPlayed: false,
+      paintedCount: 0,
+      disabledByContextMenu: false,
+      startedAt: performance.now(),
+      threshold: event.pointerType === "mouse" ? 4 : event.pointerType === "pen" ? 8 : 12,
+    };
+    state.dragState = drag;
+  }
+
+  function handleBoardPointerMove(event) {
+    const drag = state.dragState;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (!boardIsInteractive()) {
+      cancelBoardDrag();
+      return;
+    }
+    if (!drag.dragging) {
+      const dx = event.clientX - drag.startX;
+      const dy = event.clientY - drag.startY;
+      if (dx * dx + dy * dy < drag.threshold * drag.threshold) return;
+      drag.dragging = true;
+      clearFindTarget();
+      els.board.classList.add("is-x-painting");
+    }
+    paintDragPath(drag, drag.lastX, drag.lastY, event.clientX, event.clientY);
+    drag.lastX = event.clientX;
+    drag.lastY = event.clientY;
+    if (event.cancelable) event.preventDefault();
+  }
+
+  function handleBoardPointerEnd(event, cancelled) {
+    const drag = state.dragState;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (event.pointerType) state.lastPointerType = event.pointerType;
+
+    // 指针交互产生的原生 click 不应再次触发格子的点击循环。
+    state.lastPointerEndAt = performance.now();
+    state.pointerClickIgnoreUntil = state.lastPointerEndAt + POINTER_CLICK_IGNORE_MS;
+
+    if (drag.dragging) {
+      if (!cancelled && typeof event.clientX === "number") {
+        paintDragPath(drag, drag.lastX, drag.lastY, event.clientX, event.clientY);
+      }
+      const changed = drag.changed;
+      const paintedCount = drag.paintedCount;
+      clearBoardDrag(drag);
+      if (changed) {
+        afterBoardChange();
+        announce("已连续标记 " + paintedCount + " 个叉号");
+      }
+      if (event.cancelable) event.preventDefault();
+      return;
+    }
+
+    const startCell = drag.startCell;
+    const wasLongPress =
+      performance.now() - drag.startedAt > 650 || drag.disabledByContextMenu;
+    clearBoardDrag(drag);
+    if (
+      !cancelled &&
+      !wasLongPress &&
+      boardIsInteractive() &&
+      startCell
+    ) {
+      handleCellTap(Number(startCell.dataset.r), Number(startCell.dataset.c));
+    }
+  }
+
+  function chooseWrongMessage(r, c) {
+    const stars = placedStars();
+    const conflict = Core.conflictsWith(state.regions, stars, r, c);
+    const name = state.currentAnimal.name;
+    if (conflict === "row") return "这一行已经有" + name + "了，换个位置吧";
+    if (conflict === "col") return "这一列已经有" + name + "了，换个位置吧";
+    if (conflict === "region") return "这个颜色区域已经有" + name + "了";
+    if (conflict === "touch") return "两只" + name + "不能挨在一起";
+    return "这里还不是" + name + "该在的位置";
+  }
+
+  function loseHeartForMistake(r, c) {
+    state.mistakes += 1;
+    state.hearts = Math.max(0, state.hearts - 1);
+    renderHearts();
+    const cell = getCell(r, c);
+    const message = chooseWrongMessage(r, c);
+    if (cell) {
+      cell.classList.remove("is-shaking");
+      // 强制重启动画。
+      void cell.offsetWidth;
+      cell.classList.add("is-shaking");
+      window.setTimeout(function () {
+        cell.classList.remove("is-shaking");
+      }, 420);
+    }
+    state.cellCooldown = { r: r, c: c, until: performance.now() + 700 };
+    afterBoardChange();
+    showToast(message + "（爱心 -1）");
+    playSound("wrong");
+    announce("放错位置，剩余 " + state.hearts + " 颗爱心");
+    if (state.hearts <= 0) {
+      failGame("hearts");
+    }
+  }
+
+  function attemptAnimalPlacement(r, c) {
+    if (state.status !== "playing") return;
+    if (!state.solutionSet.has(Core.cellKey(r, c))) {
+      loseHeartForMistake(r, c);
+      return;
+    }
+    pushHistory();
+    paintCell(r, c, 1);
+    playSound("place");
+    afterBoardChange();
+    checkForWin();
+  }
+
+  function checkForWin() {
+    if (state.status !== "playing") return;
+    if (countPlacedAnimals() !== state.n) return;
+    const stars = placedStars();
+    if (!Core.isValidSolution(state.regions, stars, state.n)) return;
+    finishWin();
+  }
+
+  function computeStars() {
+    let stars = 3;
+    if (state.mistakes > 0) stars -= 1;
+    if (state.hintsUsed + state.findsUsed + state.autosUsed > 0) stars -= 1;
+    return Math.max(1, stars);
+  }
+
+  function finishWin() {
+    if (state.status !== "playing") return;
+    cancelBoardDrag();
+    state.status = "won";
+    state.outcomePending = true;
+    clearFindTarget();
+    els.board.classList.add("is-locked");
+    if (state.hearts < 0) state.hearts = 0;
+
+    // 通关时把所有非动物格补成 ×，让棋盘像完成态一样干净。
+    for (let r = 0; r < state.n; r += 1) {
+      for (let c = 0; c < state.n; c += 1) {
+        if (state.board[r][c] === 0) paintCell(r, c, 2);
+      }
+    }
+    afterBoardChange();
+    updateTimerUI();
+
+    const usedSeconds = Math.max(0, Math.round(state.totalSeconds - state.secondsLeft));
+    const stars = computeStars();
+    const recordKey = String(state.level);
+    const existing = state.progress[state.difficulty][recordKey];
+    const nextRecord = {
+      stars: existing ? Math.max(existing.stars, stars) : stars,
+      bestTime: existing && existing.bestTime > 0
+        ? Math.min(existing.bestTime, usedSeconds)
+        : usedSeconds,
+    };
+    state.progress[state.difficulty][recordKey] = nextRecord;
+    saveStore();
+
+    playSound("win");
+    announce("通关成功，获得 " + stars + " 颗星");
+    updateTools();
+
+    const runId = state.runId;
+    rememberTimer(
+      window.setTimeout(function () {
+        if (state.runId === runId && state.status === "won") {
+          showResultModal(stars, usedSeconds);
+        }
+      }, 430)
+    );
+  }
+
+  function failGame(reason) {
+    if (state.status !== "playing") return;
+    cancelBoardDrag();
+    state.status = "lost";
+    state.outcomePending = true;
+    state.lastFailReason = reason;
+    clearFindTarget();
+    els.board.classList.add("is-locked");
+    if (reason === "time") {
+      state.secondsLeft = 0;
+      updateTimerUI();
+    }
+    updateTools();
+    playSound("fail");
+    announce(reason === "time" ? "时间到，挑战失败" : "爱心用尽，挑战失败");
+    const runId = state.runId;
+    rememberTimer(
+      window.setTimeout(function () {
+        if (state.runId === runId && state.status === "lost") {
+          showFailModal(reason);
+        }
+      }, 480)
+    );
+  }
+
+  function undoMove() {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    if (state.history.length === 0) return;
+    const previous = state.history.pop();
+    state.board = previous;
+    clearFindTarget();
+    state.cellCooldown = null;
+    renderBoardFromModel();
+    playSound("remove");
+    afterBoardChange();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 道具
+  // ---------------------------------------------------------------------------
+
+  function useFind() {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    if (state.findsLeft <= 0) {
+      showToast("查找次数用完了，试试提示吧");
+      return;
+    }
+    clearFindTarget();
+    const logic = Core.propagateLogic(state.regions, state.n, state.board);
+    if (logic.contradiction) {
+      showToast("现在的标记有矛盾，先撤回几步看看吧");
+      return;
+    }
+    const starCandidates = [];
+    const crossCandidates = [];
+    for (let r = 0; r < state.n; r += 1) {
+      for (let c = 0; c < state.n; c += 1) {
+        if (state.board[r][c] !== 0) continue;
+        if (logic.board[r][c] === 1 && state.solutionSet.has(Core.cellKey(r, c))) {
+          starCandidates.push({ r: r, c: c });
+        } else if (logic.board[r][c] === 2 && !state.solutionSet.has(Core.cellKey(r, c))) {
+          crossCandidates.push({ r: r, c: c });
+        }
+      }
+    }
+    const target = starCandidates.length > 0 ? starCandidates[0] : crossCandidates[0];
+    if (!target) {
+      showToast("暂时没有能直接确定的格子，先放一只动物试试");
+      return;
+    }
+    state.findsLeft -= 1;
+    state.findsUsed += 1;
+    state.findTarget = target;
+    const cell = getCell(target.r, target.c);
+    if (cell) cell.classList.add("find-target");
+    updateTools();
+    const isStar = logic.board[target.r][target.c] === 1;
+    showToast(
+      isStar
+        ? "这里可以确定是一只" + state.currentAnimal.name
+        : "这里可以确定是空的，可以标记为 ×"
+    );
+    announce(
+      "查找结果：第 " + (target.r + 1) + " 行第 " + (target.c + 1) + " 列，"
+      + (isStar ? "可以放动物" : "可以标记叉号")
+    );
+    playSound("tool");
+  }
+
+  function useHint() {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    if (state.hintsLeft <= 0) {
+      showToast("提示次数用完了，试试查找或自动排除");
+      return;
+    }
+    const available = [];
+    for (let r = 0; r < state.n; r += 1) {
+      const c = state.solution[r];
+      if (state.board[r][c] !== 1) available.push({ r: r, c: c });
+    }
+    if (available.length === 0) return;
+    const target = available[0];
+    clearFindTarget();
+    pushHistory();
+    paintCell(target.r, target.c, 1);
+    // 提示同时把能直接排除的格子标成 ×（不自动放其他动物）。
+    markDirectExclusions(target.r, target.c);
+    state.hintsLeft -= 1;
+    state.hintsUsed += 1;
+    afterBoardChange();
+    const cell = getCell(target.r, target.c);
+    if (cell) {
+      cell.classList.add("just-hinted");
+      window.setTimeout(function () {
+        cell.classList.remove("just-hinted");
+      }, 1000);
+    }
+    showToast(
+      "提示：第 " + (target.r + 1) + " 行第 " + (target.c + 1) + " 列是" + state.currentAnimal.name
+    );
+    playSound("hint");
+    announce("提示已放置一只" + state.currentAnimal.name);
+    checkForWin();
+  }
+
+  function markDirectExclusions(r, c) {
+    const region = state.regions[r][c];
+    const cells = new Set();
+    for (let i = 0; i < state.n; i += 1) {
+      cells.add(r * state.n + i);
+      cells.add(i * state.n + c);
+    }
+    for (let rr = 0; rr < state.n; rr += 1) {
+      for (let cc = 0; cc < state.n; cc += 1) {
+        if (state.regions[rr][cc] === region) cells.add(rr * state.n + cc);
+      }
+    }
+    const neighbors = Core.neighbors8(r, c, state.n);
+    neighbors.forEach(function (cell) {
+      cells.add(cell[0] * state.n + cell[1]);
+    });
+    cells.forEach(function (index) {
+      const rr = Math.floor(index / state.n);
+      const cc = index % state.n;
+      if (state.board[rr][cc] === 0 && !state.solutionSet.has(Core.cellKey(rr, cc))) {
+        paintCell(rr, cc, 2);
+      }
+    });
+  }
+
+  function useAutoExclude() {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    if (state.autosLeft <= 0) {
+      showToast("自动排除次数用完了");
+      return;
+    }
+    clearFindTarget();
+    const logic = Core.propagateLogic(state.regions, state.n, state.board);
+    if (logic.contradiction) {
+      showToast("现在的标记有矛盾，先撤回几步看看吧");
+      return;
+    }
+    const targets = [];
+    for (let r = 0; r < state.n; r += 1) {
+      for (let c = 0; c < state.n; c += 1) {
+        if (
+          state.board[r][c] === 0 &&
+          logic.board[r][c] === 2 &&
+          !state.solutionSet.has(Core.cellKey(r, c))
+        ) {
+          targets.push({ r: r, c: c });
+        }
+      }
+    }
+    if (targets.length === 0) {
+      const hasStar = (function () {
+        for (let r = 0; r < state.n; r += 1) {
+          for (let c = 0; c < state.n; c += 1) {
+            if (
+              state.board[r][c] === 0 &&
+              logic.board[r][c] === 1 &&
+              state.solutionSet.has(Core.cellKey(r, c))
+            ) {
+              return true;
+            }
+          }
+        }
+        return false;
+      })();
+      showToast(
+        hasStar
+          ? "已经能确定一些动物位置了，试试「查找」或「提示」吧"
+          : "暂时没有能自动排除的格子"
+      );
+      return;
+    }
+    pushHistory();
+    targets.forEach(function (cell) {
+      paintCell(cell.r, cell.c, 2);
+    });
+    state.autosLeft -= 1;
+    state.autosUsed += 1;
+    afterBoardChange();
+    showToast("已自动排除 " + targets.length + " 个格子");
+    playSound("tool");
+  }
+
+  // ---------------------------------------------------------------------------
+  // 弹窗框架
+  // ---------------------------------------------------------------------------
+
+  function showModal(options) {
+    const opts = options || {};
+    cancelBoardDrag();
+    const wasOpen = !els.modalRoot.hidden;
+    if (!wasOpen) {
+      state.lastFocusedElement = document.activeElement;
+      state.modalOpen = true;
+      document.body.classList.add("modal-open");
+      hideToast();
+      state.lastTick = performance.now();
+    }
+    els.app.setAttribute("inert", "");
+    els.modalRoot.hidden = false;
+    els.modalContent.innerHTML = opts.html || "";
+    els.modalContent.onclick = null;
+    els.modalContent.onchange = null;
+    const dismissible = opts.dismissible !== false;
+    els.modalClose.hidden = !dismissible;
+    state.currentModal = { dismissible: dismissible };
+    els.modalPanel.scrollTop = 0;
+    if (!wasOpen) {
+      els.modalPanel.focus({ preventScroll: true });
+    }
+    if (typeof opts.onMount === "function") opts.onMount(els.modalContent);
+    if (opts.focusSelector) {
+      const target = els.modalContent.querySelector(opts.focusSelector);
+      if (target) target.focus({ preventScroll: false });
+    }
+    syncAppInert();
+  }
+
+  function closeModal(options) {
+    const opts = options || {};
+    if (els.modalRoot.hidden) return;
+    const lastFocused = state.lastFocusedElement;
+    els.modalRoot.hidden = true;
+    els.modalContent.innerHTML = "";
+    els.modalContent.onclick = null;
+    els.modalContent.onchange = null;
+    state.modalOpen = false;
+    state.currentModal = null;
+    state.lastFocusedElement = null;
+    document.body.classList.remove("modal-open");
+    syncAppInert();
+    if (state.status === "playing" && !state.loading) {
+      state.lastTick = performance.now();
+    }
+    if (opts.restoreFocus !== false && lastFocused && document.contains(lastFocused)) {
+      try {
+        lastFocused.focus({ preventScroll: true });
+      } catch (error) {
+        // 被焦点元素可能已失效。
+      }
+    }
+    updateTools();
+    updateBoardSizing();
+  }
+
+  function focusModalTarget(selector) {
+    const target = els.modalContent.querySelector(selector);
+    if (target) target.focus({ preventScroll: false });
+  }
+
+  function trapModalFocus(event) {
+    if (els.modalRoot.hidden) return;
+    if (event.key === "Escape") {
+      if (state.currentModal && state.currentModal.dismissible) {
+        event.preventDefault();
+        closeModal();
+      }
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusables = Array.from(
+      els.modalPanel.querySelectorAll(
+        'button:not([disabled]):not([hidden]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter(function (element) {
+      return element.offsetParent !== null;
+    });
+    if (focusables.length === 0) {
+      event.preventDefault();
+      els.modalPanel.focus();
+      return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (!els.modalPanel.contains(active)) {
+      event.preventDefault();
+      first.focus();
+      return;
+    }
+    if (event.shiftKey) {
+      if (active === first || active === els.modalPanel) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // 偏好设置弹窗
+  // ---------------------------------------------------------------------------
+
+  function openPreferences(source) {
+    if (!canOpenMenu()) return;
+    const isAnimalSource = source === "animals";
+    const title = isAnimalSource ? "换一位动物伙伴" : "设置";
+    const kicker = isAnimalSource ? "ANIMAL FRIEND" : "PREFERENCES";
+    const lead = isAnimalSource
+      ? "每一位动物朋友都只是棋盘上的外观，玩法完全相同。"
+      : "把游戏调整成你喜欢的样子。所有设置只会保存在这台设备上。";
+
+    const animalButtons = ANIMALS.map(function (animal) {
+      const selected = state.currentAnimal && state.currentAnimal.id === animal.id;
+      return (
+        '<button class="animal-option' +
+        (selected ? " is-selected" : "") +
+        '" type="button" data-animal-id="' +
+        animal.id +
+        '" aria-pressed="' +
+        (selected ? "true" : "false") +
+        '" title="' +
+        animal.name +
+        '">' +
+        '<span class="animal-option__emoji" aria-hidden="true">' +
+        animal.emoji +
+        "</span>" +
+        '<span class="animal-option__name">' +
+        animal.name +
+        "</span>" +
+        "</button>"
+      );
+    }).join("");
+
+    const prefRows =
+      preferenceRow(
+        "pref-random",
+        "每关随机动物",
+        "开启后，每次进入新关卡都会换一位动物朋友",
+        state.settings.randomAnimal
+      ) +
+      preferenceRow(
+        "pref-sound",
+        "音效",
+        "标记、放置、提示和通关时播放轻量音效",
+        state.settings.sound
+      ) +
+      preferenceRow(
+        "pref-theme",
+        "夜间模式",
+        "换成更柔和的深色棋盘环境",
+        state.settings.theme === "dark"
+      ) +
+      preferenceRow(
+        "pref-colorblind",
+        "色盲模式",
+        "在每个格子里显示颜色区域编号，不只靠颜色分辨",
+        state.settings.colorblind
+      );
+
+    const html =
+      '<header class="modal-header">' +
+      '<div class="modal-kicker">' +
+      kicker +
+      "</div>" +
+      '<h2 class="modal-title" id="modal-title">' +
+      title +
+      "</h2>" +
+      '<p class="modal-lead">' +
+      lead +
+      "</p>" +
+      "</header>" +
+      '<section class="modal-section">' +
+      '<div class="modal-section-title">动物伙伴</div>' +
+      '<div class="animal-grid" role="group" aria-label="选择动物伙伴">' +
+      animalButtons +
+      "</div>" +
+      '<p class="animal-options__note">点击即可替换棋盘上的棋子；当前是 ' +
+      state.currentAnimal.emoji +
+      " " +
+      state.currentAnimal.name +
+      "。</p>" +
+      "</section>" +
+      '<section class="modal-section">' +
+      '<div class="pref-list">' +
+      prefRows +
+      "</div>" +
+      "</section>";
+
+    showModal({
+      html: html,
+      dismissible: true,
+      onMount: mountPreferences,
+    });
+  }
+
+  function preferenceRow(id, title, description, checked) {
+    return (
+      '<label class="pref-row">' +
+      '<span class="pref-row__text">' +
+      '<span class="pref-row__title">' +
+      title +
+      "</span>" +
+      '<span class="pref-row__desc">' +
+      description +
+      "</span>" +
+      "</span>" +
+      '<input type="checkbox" id="' +
+      id +
+      '"' +
+      (checked ? " checked" : "") +
+      ">" +
+      '<span class="switch" aria-hidden="true"></span>' +
+      "</label>"
+    );
+  }
+
+  function mountPreferences(content) {
+    content.onclick = function (event) {
+      const option = event.target.closest(".animal-option");
+      if (!option) return;
+      const id = option.dataset.animalId;
+      if (!ANIMAL_MAP.has(id)) return;
+      state.settings.animal = id;
+      state.settings.randomAnimal = false;
+      state.currentAnimal = getAnimalFor(state.difficulty, state.level);
+      saveStore();
+      applyAnimalVisuals();
+      updateAnimalSelectionInModal();
+      playSound("tool");
+    };
+
+    content.onchange = function (event) {
+      const input = event.target;
+      if (!input || !input.id) return;
+      if (input.id === "pref-random") {
+        state.settings.randomAnimal = input.checked;
+        state.currentAnimal = getAnimalFor(state.difficulty, state.level);
+        saveStore();
+        applyAnimalVisuals();
+        updateAnimalSelectionInModal();
+        playSound("tool");
+      } else if (input.id === "pref-sound") {
+        state.settings.sound = input.checked;
+        saveStore();
+        if (input.checked) playSound("tool");
+      } else if (input.id === "pref-theme") {
+        setTheme(input.checked ? "dark" : "light");
+        updateThemeIcon();
+        playSound("tool");
+      } else if (input.id === "pref-colorblind") {
+        setColorblind(input.checked, { silent: true });
+        playSound("tool");
+      }
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // 玩法说明
+  // ---------------------------------------------------------------------------
+
+  function openHelp() {
+    if (!canOpenMenu()) return;
+    const animal = state.currentAnimal.emoji;
+    const html =
+      '<header class="modal-header">' +
+      '<div class="modal-kicker">HOW TO PLAY</div>' +
+      '<h2 class="modal-title" id="modal-title">把动物朋友们安顿好</h2>' +
+      '<p class="modal-lead">每一行、每一列、每一个颜色区域，正好住进一只动物。它们彼此不能接触，包括斜着也不行。</p>' +
+      "</header>" +
+      '<section class="modal-section">' +
+      '<div class="help-rule">' +
+      '<span class="help-rule__num">1</span>' +
+      '<p class="help-rule__text"><strong>一种颜色，一只动物。</strong>颜色相同的一片格子是同一个区域，区域里的动物只能有一只。</p>' +
+      "</div>" +
+      '<div class="help-rule">' +
+      '<span class="help-rule__num">2</span>' +
+      '<p class="help-rule__text"><strong>每行每列，各一只。</strong>把棋盘上全部 <em>N</em> 只动物放完，行、列、区域都刚好各一只。</p>' +
+      "</div>" +
+      '<div class="help-rule">' +
+      '<span class="help-rule__num">3</span>' +
+      '<p class="help-rule__text"><strong>动物之间不能相邻。</strong>上下左右和斜角都算相邻。看到 ' +
+      animal +
+      " 后，周围八格都可以排除。</p>" +
+      "</div>" +
+      "</section>" +
+      '<section class="modal-section">' +
+      '<div class="modal-section-title">怎么操作</div>' +
+      '<div class="help-tools">' +
+      helpTool("search", "查找", "消耗 1 次，高亮一个只靠当前标记就能确定的格子：可能是一只动物，也可能是一个可以排除的空格。") +
+      helpTool("bulb", "提示", "消耗 1 次，直接放下一只正确的动物，并顺手标出能确定的空格。") +
+      helpTool("wand", "自动排除", "消耗 1 次，把当前逻辑能确定不能放动物的空格标成 ×。") +
+      helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
+      helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
+      "</div>" +
+      "</section>" +
+      '<div class="help-callout">' +
+      icon("paw", "icon--solid") +
+      '<p><strong>点格子的顺序：</strong>点一下标 ×，再点一下放动物，再点一下清空。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物。<br>放错动物会消耗 1 颗爱心；爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
+      "</div>" +
+      '<div class="modal-note">每关只有唯一解。首次生成会用求解器反复验证；棋盘上的颜色区域、钥匙布局和初始可推格都来自同一套生成规则。</div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn--primary" type="button" data-action="close-help">知道啦，开始寻找</button>' +
+      "</div>";
+    showModal({
+      html: html,
+      dismissible: true,
+      onMount: function (content) {
+        content.onclick = function (event) {
+          const button = event.target.closest('[data-action="close-help"]');
+          if (button) closeModal();
+        };
+      },
+    });
+  }
+
+  function helpTool(iconName, title, text) {
+    return (
+      '<div class="help-tool">' +
+      '<span class="help-tool__badge">' +
+      icon(iconName, iconName === "star" ? "icon--solid" : "") +
+      "</span>" +
+      '<p class="help-tool__text"><strong>' +
+      title +
+      "：</strong>" +
+      text +
+      "</p>" +
+      "</div>"
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 关卡选择
+  // ---------------------------------------------------------------------------
+
+  function completedCount(difficulty) {
+    const map = state.progress[difficulty] || {};
+    return Object.keys(map).filter(function (key) {
+      return map[key] && map[key].stars > 0;
+    }).length;
+  }
+
+  function totalPages() {
+    return Math.ceil(MAX_LEVEL / LEVELS_PER_PAGE);
+  }
+
+  function pageForLevel(level) {
+    return clamp(Math.ceil(level / LEVELS_PER_PAGE), 1, totalPages());
+  }
+
+  function openLevelPicker(difficulty, level) {
+    if (state.loading) return;
+    const tab = DIFF_META[difficulty] ? difficulty : state.difficulty;
+    const page = pageForLevel(level || 1);
+    state.levelPicker = { difficulty: tab, page: page };
+    showLevelPicker(els.modalRoot.hidden ? undefined : true);
+  }
+
+  function showLevelPicker(alreadyOpen) {
+    const picker = state.levelPicker;
+    const total = totalPages();
+    picker.page = clamp(picker.page, 1, total);
+    const firstLevel = (picker.page - 1) * LEVELS_PER_PAGE + 1;
+    const endLevel = Math.min(picker.page * LEVELS_PER_PAGE, MAX_LEVEL);
+
+    const tabs = DIFF_ORDER.map(function (difficulty) {
+      const active = difficulty === picker.difficulty;
+      return (
+        '<button class="level-tab' +
+        (active ? " is-active" : "") +
+        '" type="button" role="tab" aria-selected="' +
+        (active ? "true" : "false") +
+        '" data-level-tab="' +
+        difficulty +
+        '">' +
+        "<span>" +
+        DIFF_META[difficulty].label +
+        "</span>" +
+        "<small>已通 " +
+        completedCount(difficulty) +
+        " 关</small>" +
+        "</button>"
+      );
+    }).join("");
+
+    let cells = "";
+    for (let level = firstLevel; level <= endLevel; level += 1) {
+      const record = state.progress[picker.difficulty][String(level)];
+      const stars = record && record.stars ? record.stars : 0;
+      const isCurrent =
+        state.puzzle &&
+        state.difficulty === picker.difficulty &&
+        state.level === level;
+      cells +=
+        '<button class="level-cell' +
+        (stars > 0 ? " is-done" : "") +
+        (isCurrent ? " is-current" : "") +
+        '" type="button" data-level="' +
+        level +
+        '" aria-label="第 ' +
+        level +
+        " 关，" +
+        DIFF_META[picker.difficulty].label +
+        (stars > 0 ? "，已获得 " + stars + " 颗星" : "，尚未通关") +
+        '" title="开始第 ' +
+        level +
+        ' 关">' +
+        '<span class="level-cell__num">' +
+        level +
+        "</span>" +
+        '<span class="level-cell__stars" aria-hidden="true">' +
+        starMarkup(stars, "mini-star") +
+        "</span>" +
+        "</button>";
+    }
+
+    const html =
+      '<header class="modal-header">' +
+      '<div class="modal-kicker">LEVELS</div>' +
+      '<h2 class="modal-title" id="modal-title">选择关卡</h2>' +
+      '<p class="modal-lead">所有关卡都可以自由挑战。选好难度和关卡后，会使用同一套规则在本机生成并校验唯一解。</p>' +
+      "</header>" +
+      '<div class="level-tabs" role="tablist" aria-label="难度">' +
+      tabs +
+      "</div>" +
+      '<div class="level-pager">' +
+      '<button class="pager-btn" id="level-prev" type="button" aria-label="上一页"' +
+      (picker.page <= 1 ? " disabled" : "") +
+      ' data-page-delta="-1">' +
+      icon("chevron-left") +
+      "</button>" +
+      '<div class="pager-label">第 ' +
+      firstLevel +
+      "–" +
+      endLevel +
+      ' 关<span class="pager-sub">共 ' +
+      MAX_LEVEL +
+      " 关</span></div>" +
+      '<button class="pager-btn" id="level-next" type="button" aria-label="下一页"' +
+      (picker.page >= total ? " disabled" : "") +
+      ' data-page-delta="1">' +
+      icon("chevron-right") +
+      "</button>" +
+      "</div>" +
+      '<div class="level-grid" role="group" aria-label="' +
+      DIFF_META[picker.difficulty].label +
+      '关卡列表">' +
+      cells +
+      "</div>" +
+      '<div class="level-footer">' +
+      '<div class="level-legend">' +
+      '<span><span class="legend-dot"></span>已通关</span>' +
+      '<span>' +
+      starMarkup(1, "mini-star") +
+      "最佳星级</span>" +
+      "</div>" +
+      '<div class="level-loading-note">点击关卡后自动生成并验证<br>提示与倒计时会随关卡重新开始</div>' +
+      "</div>";
+
+    showModal({
+      html: html,
+      // 首次加载失败、还没有任何可玩棋盘时，关卡列表不能直接关掉回到空白页。
+      dismissible: !!state.puzzle,
+      focusSelector: alreadyOpen ? ".level-tab.is-active" : undefined,
+      onMount: function (content) {
+        content.onclick = function (event) {
+          const tabButton = event.target.closest(".level-tab");
+          if (tabButton) {
+            const nextTab = tabButton.dataset.levelTab;
+            if (!DIFF_META[nextTab]) return;
+            picker.difficulty = nextTab;
+            picker.page =
+              nextTab === state.difficulty && state.puzzle ? pageForLevel(state.level) : 1;
+            state.levelPicker = { difficulty: picker.difficulty, page: picker.page };
+            showLevelPicker(true);
+            return;
+          }
+          const pageButton = event.target.closest("[data-page-delta]");
+          if (pageButton) {
+            if (pageButton.disabled) return;
+            picker.page = clamp(picker.page + Number(pageButton.dataset.pageDelta), 1, total);
+            state.levelPicker = { difficulty: picker.difficulty, page: picker.page };
+            showLevelPicker(true);
+            const selector =
+              pageButton.dataset.pageDelta === "-1" ? "#level-next" : "#level-prev";
+            const target = els.modalContent.querySelector(selector);
+            if (target && !target.disabled) {
+              target.focus({ preventScroll: false });
+            } else {
+              focusModalTarget(".level-tab.is-active");
+            }
+            return;
+          }
+          const levelButton = event.target.closest(".level-cell");
+          if (levelButton) {
+            const level = Number(levelButton.dataset.level);
+            const difficulty = picker.difficulty;
+            if (!Number.isInteger(level)) return;
+            closeModal({ restoreFocus: false });
+            startLevel(difficulty, level);
+          }
+        };
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 结算 / 失败 / 生成错误
+  // ---------------------------------------------------------------------------
+
+  function showResultModal(stars, usedSeconds) {
+    state.outcomePending = false;
+    const animal = state.currentAnimal;
+    const n = state.n;
+    const usedTools = state.hintsUsed + state.findsUsed + state.autosUsed;
+    const title =
+      stars === 3 ? "完美通关！" : stars === 2 ? "顺利通关！" : "成功找到全部" + animal.name + "！";
+    const subtitle =
+      stars === 3
+        ? "没有用提示，也没有放错位置。每一只" + animal.name + "都住进了正确的格子。"
+        : stars === 2
+          ? "找到全部 " + n + " 只" + animal.name + "！再细心一点，下一次满星就是你的。"
+          : "成功找到全部 " + n + " 只" + animal.name + "，下一关继续加油。";
+    const canAdvance = state.level < MAX_LEVEL;
+    const starMarkupHtml = starMarkup(stars, "result-star").replace(
+      /class="result-star is-on"/g,
+      'class="result-star is-on is-popping"'
+    );
+    const html =
+      '<div class="result-panel">' +
+      '<div class="result-animal-wrap" style="--animal-tint:' +
+      animal.tint +
+      '" aria-hidden="true">' +
+      '<span class="result-animal">' +
+      animal.emoji +
+      "</span>" +
+      "</div>" +
+      '<h2 class="result-title" id="modal-title">' +
+      title +
+      "</h2>" +
+      '<p class="result-subtitle">' +
+      subtitle +
+      "</p>" +
+      '<div class="result-stars" aria-label="获得 ' +
+      stars +
+      ' 颗星">' +
+      starMarkupHtml +
+      "</div>" +
+      '<div class="result-stats">' +
+      '<div class="result-stat"><span>用时</span><strong>' +
+      formatDuration(usedSeconds) +
+      "</strong></div>" +
+      '<div class="result-stat"><span>剩余爱心</span><strong>' +
+      state.hearts +
+      "/" +
+      state.maxHearts +
+      "</strong></div>" +
+      '<div class="result-stat"><span>使用道具</span><strong>' +
+      usedTools +
+      "</strong></div>" +
+      "</div>" +
+      '<div class="modal-actions">' +
+      '<button class="btn btn--primary" type="button" data-action="next-level"' +
+      (canAdvance ? "" : " disabled") +
+      ">" +
+      (canAdvance ? "下一关" : "已到最后一关") +
+      "</button>" +
+      '<button class="btn btn--secondary" type="button" data-action="open-levels">关卡列表</button>' +
+      "</div>" +
+      "</div>";
+    showModal({
+      html: html,
+      dismissible: false,
+      onMount: function (content) {
+        content.onclick = function (event) {
+          const next = event.target.closest('[data-action="next-level"]');
+          if (next && !next.disabled) {
+            closeModal({ restoreFocus: false });
+            startLevel(state.difficulty, state.level + 1);
+            return;
+          }
+          const levels = event.target.closest('[data-action="open-levels"]');
+          if (levels) {
+            closeModal({ restoreFocus: false });
+            openLevelPicker(state.difficulty, state.level);
+          }
+        };
+      },
+    });
+    spawnConfetti();
+  }
+
+  function showFailModal(reason) {
+    state.outcomePending = false;
+    const animal = state.currentAnimal;
+    const timeText =
+      reason === "time"
+        ? "倒计时归零了。别担心，同一关可以马上再来一次。"
+        : "两次机会都用完了。回顾一下刚才的推理，再试一次吧。";
+    const title = reason === "time" ? "时间到啦" : "爱心用尽啦";
+    const html =
+      '<div class="result-panel">' +
+      '<div class="fail-badge" style="--animal-tint:' +
+      animal.tint +
+      '" aria-hidden="true">' +
+      '<span class="fail-animal">' +
+      animal.emoji +
+      "</span>" +
+      "</div>" +
+      '<h2 class="result-title" id="modal-title">' +
+      title +
+      "</h2>" +
+      '<p class="result-subtitle">' +
+      timeText +
+      "</p>" +
+      '<div class="result-stats">' +
+      '<div class="result-stat"><span>已找到</span><strong>' +
+      countPlacedAnimals() +
+      "/" +
+      state.n +
+      "</strong></div>" +
+      '<div class="result-stat"><span>用时</span><strong>' +
+      formatDuration(state.totalSeconds - state.secondsLeft) +
+      "</strong></div>" +
+      '<div class="result-stat"><span>爱心</span><strong>' +
+      state.hearts +
+      "/" +
+      state.maxHearts +
+      "</strong></div>" +
+      "</div>" +
+      '<div class="modal-actions">' +
+      '<button class="btn btn--primary" type="button" data-action="retry-level">再试一次</button>' +
+      '<button class="btn btn--secondary" type="button" data-action="open-levels">选择关卡</button>' +
+      "</div>" +
+      "</div>";
+    showModal({
+      html: html,
+      dismissible: false,
+      onMount: function (content) {
+        content.onclick = function (event) {
+          if (event.target.closest('[data-action="retry-level"]')) {
+            const puzzle = state.puzzle;
+            closeModal({ restoreFocus: false });
+            if (puzzle) applyPuzzle(puzzle);
+            return;
+          }
+          if (event.target.closest('[data-action="open-levels"]')) {
+            closeModal({ restoreFocus: false });
+            openLevelPicker(state.difficulty, state.level);
+          }
+        };
+      },
+    });
+  }
+
+  function showErrorModal(targetDifficulty, targetLevel) {
+    const hasPrevious = !!state.puzzle && state.status === "playing";
+    const animal = getAnimalFor(targetDifficulty, targetLevel);
+    const html =
+      '<div class="result-panel">' +
+      '<div class="error-illustration" style="--animal-tint:' +
+      animal.tint +
+      '" aria-hidden="true">' +
+      animal.emoji +
+      "</div>" +
+      '<h2 class="result-title" id="modal-title">这一关暂时没有布置出来</h2>' +
+      '<p class="result-subtitle">生成器没能在限定次数内找到满足所有规则的布局。可以再试一次，或者换一关继续玩。</p>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn--primary" type="button" data-action="retry-generation">再布置一次</button>' +
+      '<button class="btn btn--secondary" type="button" data-action="open-levels-error">选择关卡</button>' +
+      (hasPrevious
+        ? '<button class="btn btn--ghost" type="button" data-action="return-game">回到刚才那一局</button>'
+        : "") +
+      "</div>" +
+      "</div>";
+    showModal({
+      html: html,
+      dismissible: false,
+      onMount: function (content) {
+        content.onclick = function (event) {
+          if (event.target.closest('[data-action="retry-generation"]')) {
+            closeModal({ restoreFocus: false });
+            startLevel(targetDifficulty, targetLevel);
+          } else if (event.target.closest('[data-action="open-levels-error"]')) {
+            const difficulty = state.puzzle ? state.difficulty : targetDifficulty;
+            const level = state.puzzle ? state.level : targetLevel;
+            closeModal({ restoreFocus: false });
+            openLevelPicker(difficulty, level);
+          } else if (event.target.closest('[data-action="return-game"]')) {
+            closeModal();
+          }
+        };
+      },
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 关卡启动与重置
+  // ---------------------------------------------------------------------------
+
+  function canOpenMenu() {
+    if (state.loading || state.modalOpen) return false;
+    if (state.status === "playing" || state.status === "idle") return true;
+    // 通关 / 失败结算弹窗关闭后，仍允许从顶部重新打开关卡与设置。
+    return !state.outcomePending;
+  }
+
+  function applyPuzzle(puzzle) {
+    cancelBoardDrag();
+    clearPendingTimers();
+    hideToast();
+    state.puzzle = puzzle;
+    state.difficulty = puzzle.difficulty;
+    state.level = puzzle.level;
+    state.n = puzzle.n;
+    state.regions = puzzle.regions;
+    state.solution = puzzle.solution;
+    state.solutionSet = new Set(
+      puzzle.solution.map(function (c, r) {
+        return r + "," + c;
+      })
+    );
+    state.board = Core.makeMatrix(puzzle.n, 0);
+    state.hearts = puzzle.meta.hearts;
+    state.maxHearts = puzzle.meta.hearts;
+    state.hintsLeft = puzzle.meta.hints;
+    state.findsLeft = puzzle.meta.finds;
+    state.autosLeft = puzzle.meta.autos;
+    state.totalSeconds = puzzle.meta.seconds;
+    state.secondsLeft = puzzle.meta.seconds;
+    state.history = [];
+    state.mistakes = 0;
+    state.hintsUsed = 0;
+    state.findsUsed = 0;
+    state.autosUsed = 0;
+    state.findTarget = null;
+    state.cellCooldown = null;
+    state.lastFailReason = null;
+    state.outcomePending = false;
+    state.status = "playing";
+    state.loading = false;
+    state.runId += 1;
+    state.currentAnimal = getAnimalFor(state.difficulty, state.level);
+    state.store.current = { difficulty: state.difficulty, level: state.level };
+    saveStore();
+
+    updateLevelHeader();
+    renderBoard();
+    applyAnimalVisuals();
+    renderHearts();
+    updateProgressUI();
+    updateTimerUI();
+    updateTools();
+    els.loadingVeil.hidden = true;
+    els.board.classList.remove("is-locked");
+    state.lastTick = performance.now();
+    syncAppInert();
+    updateBoardSizing();
+
+    announce(
+      "第 " +
+        state.level +
+        " 关开始，" +
+        DIFF_META[state.difficulty].label +
+        "难度，" +
+        state.n +
+        "乘" +
+        state.n +
+        "棋盘"
+    );
+
+    if (!state.store.seenTip) {
+      const runId = state.runId;
+      rememberTimer(
+        window.setTimeout(function () {
+          if (
+            state.runId === runId &&
+            state.status === "playing" &&
+            !state.modalOpen &&
+            !state.loading
+          ) {
+            showToast("点一下标 ×，再点一下放动物；按住滑动可连续标 ×", 3800);
+            state.store.seenTip = true;
+            saveStore();
+          }
+        }, 1000)
+      );
+    }
+  }
+
+  async function startLevel(difficulty, level) {
+    const safeDifficulty = DIFF_META[difficulty] ? difficulty : "easy";
+    const safeLevel = clamp(Number(level) | 0, 1, MAX_LEVEL);
+    const token = ++state.loadingToken;
+    clearPendingTimers();
+    hideToast();
+    if (state.modalOpen) closeModal({ restoreFocus: false, resumeTimer: false });
+    state.loading = true;
+    state.loadingToken = token;
+
+    const targetAnimal = getAnimalFor(safeDifficulty, safeLevel);
+    const n = Core.nForLevel(safeDifficulty, safeLevel);
+    if (els.loadingAnimal) els.loadingAnimal.textContent = targetAnimal.emoji;
+    if (els.loadingTitle) {
+      els.loadingTitle.textContent = "正在布置第 " + safeLevel + " 关…";
+    }
+    if (els.loadingSub) {
+      els.loadingSub.textContent =
+        DIFF_META[safeDifficulty].label + " · " + n + "×" + n + " · 正在验证唯一解";
+    }
+    els.loadingVeil.hidden = false;
+    els.board.classList.add("is-locked");
+    state.lastTick = performance.now();
+    updateTools();
+    syncAppInert();
+    await afterPaint();
+    if (token !== state.loadingToken) return;
+
+    const cacheKey = safeDifficulty + ":" + safeLevel;
+    let puzzle = puzzleCache.get(cacheKey);
+    try {
+      if (!puzzle) {
+        puzzle = Core.generatePuzzle({ difficulty: safeDifficulty, level: safeLevel });
+        puzzleCache.set(cacheKey, puzzle);
+      }
+    } catch (error) {
+      if (token !== state.loadingToken) return;
+      state.loading = false;
+      els.loadingVeil.hidden = true;
+      els.board.classList.remove("is-locked");
+      state.lastTick = performance.now();
+      updateTools();
+      syncAppInert();
+      showErrorModal(safeDifficulty, safeLevel);
+      return;
+    }
+    if (token !== state.loadingToken) return;
+    applyPuzzle(puzzle);
+    if (state.modalOpen) closeModal({ restoreFocus: false });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 计时器
+  // ---------------------------------------------------------------------------
+
+  function tickTimer() {
+    if (
+      !state.puzzle ||
+      state.status !== "playing" ||
+      state.loading ||
+      state.modalOpen ||
+      document.hidden
+    ) {
+      state.lastTick = performance.now();
+      return;
+    }
+    const now = performance.now();
+    const delta = (now - state.lastTick) / 1000;
+    state.lastTick = now;
+    if (delta <= 0.001) return;
+    state.secondsLeft = Math.max(0, state.secondsLeft - delta);
+    updateTimerUI();
+    if (state.secondsLeft <= 0) failGame("time");
+  }
+
+  // ---------------------------------------------------------------------------
+  // 事件绑定
+  // ---------------------------------------------------------------------------
+
+  function bindEvents() {
+    els.btnSettings.addEventListener("click", function () {
+      if (!canOpenMenu()) return;
+      playSound("click");
+      openPreferences("settings");
+    });
+    els.btnAnimals.addEventListener("click", function () {
+      if (!canOpenMenu()) return;
+      playSound("click");
+      openPreferences("animals");
+    });
+    els.btnHelp.addEventListener("click", function () {
+      if (!canOpenMenu()) return;
+      playSound("click");
+      openHelp();
+    });
+    els.btnTheme.addEventListener("click", function () {
+      if (state.loading || state.modalOpen) return;
+      setTheme(state.settings.theme === "dark" ? "light" : "dark");
+      playSound("click");
+    });
+
+    els.btnLevels.addEventListener("click", function () {
+      if (!canOpenMenu()) return;
+      playSound("click");
+      openLevelPicker(state.difficulty, state.level);
+    });
+    els.btnDifficulty.addEventListener("click", function () {
+      if (!canOpenMenu()) return;
+      playSound("click");
+      openLevelPicker(state.difficulty, state.level);
+    });
+
+    els.btnUndo.addEventListener("click", function () {
+      playSound("click");
+      undoMove();
+    });
+    els.btnFind.addEventListener("click", function () {
+      playSound("click");
+      useFind();
+    });
+    els.btnHint.addEventListener("click", function () {
+      playSound("click");
+      useHint();
+    });
+    els.btnAuto.addEventListener("click", function () {
+      playSound("click");
+      useAutoExclude();
+    });
+    els.btnColorblind.addEventListener("click", function () {
+      if (state.loading || state.modalOpen) return;
+      setColorblind(!state.settings.colorblind, { silent: false });
+      playSound("click");
+    });
+
+    if (pointerEventsSupported) {
+      els.board.addEventListener("pointerdown", handleBoardPointerDown);
+      // 移动与抬起挂到 window，鼠标/手指划出棋盘甚至划出棋盘按钮时也能
+      // 结束本次滑动；只有按住棋盘格子的那一次 pointerdown 会进入状态。
+      window.addEventListener("pointermove", handleBoardPointerMove, { passive: false });
+      window.addEventListener("pointerup", function (event) {
+        handleBoardPointerEnd(event, false);
+      });
+      window.addEventListener("pointercancel", function (event) {
+        handleBoardPointerEnd(event, true);
+      });
+    }
+
+    els.board.addEventListener("click", function (event) {
+      // 触摸/鼠标产生的 click 已经在上面的 pointerup 中处理。原生 click 会
+      // 紧跟在 pointerup 之后；短窗口覆盖同步 click，稍长窗口配合 detail 覆盖
+      // 个别浏览器延迟派发的情况。键盘、读屏软件和脚本的 click 仍会保留。
+      const now = performance.now();
+      const recentPointerClick =
+        event.detail > 0 && now - state.lastPointerEndAt < 800;
+      if (
+        pointerEventsSupported &&
+        (now < state.pointerClickIgnoreUntil || recentPointerClick)
+      ) {
+        return;
+      }
+      const cell = event.target.closest(".cell");
+      if (!cell || !els.board.contains(cell)) return;
+      handleCellTap(Number(cell.dataset.r), Number(cell.dataset.c));
+    });
+
+    els.board.addEventListener("contextmenu", function (event) {
+      // 触屏长按会触发 contextmenu；此时不能把它当成“右键放动物”，否则
+      // 长按后滑动很容易误触。只有真正的鼠标右键才执行右键动作。
+      if (state.dragState) {
+        event.preventDefault();
+        state.dragState.disabledByContextMenu = true;
+        return;
+      }
+      if (state.lastPointerType && state.lastPointerType !== "mouse") {
+        event.preventDefault();
+        return;
+      }
+      const cell = event.target.closest(".cell");
+      if (!cell || !els.board.contains(cell)) return;
+      event.preventDefault();
+      handleCellContext(Number(cell.dataset.r), Number(cell.dataset.c));
+    });
+
+    els.board.addEventListener("keydown", function (event) {
+      const cell = event.target.closest(".cell");
+      if (!cell) return;
+      const r = Number(cell.dataset.r);
+      const c = Number(cell.dataset.c);
+      let nr = r;
+      let nc = c;
+      if (event.key === "ArrowLeft") nc = Math.max(0, c - 1);
+      else if (event.key === "ArrowRight") nc = Math.min(state.n - 1, c + 1);
+      else if (event.key === "ArrowUp") nr = Math.max(0, r - 1);
+      else if (event.key === "ArrowDown") nr = Math.min(state.n - 1, r + 1);
+      else if (event.key === "Home") {
+        nr = r;
+        nc = 0;
+      } else if (event.key === "End") {
+        nr = r;
+        nc = state.n - 1;
+      } else {
+        return;
+      }
+      event.preventDefault();
+      const target = getCell(nr, nc);
+      if (target) {
+        els.cells.forEach(function (item) {
+          item.tabIndex = item === target ? 0 : -1;
+        });
+        target.focus({ preventScroll: false });
+      }
+    });
+
+    els.board.addEventListener("focusin", function (event) {
+      const cell = event.target.closest(".cell");
+      if (!cell || !state.cells.length) return;
+      state.cells.forEach(function (item) {
+        item.tabIndex = item === cell ? 0 : -1;
+      });
+    });
+
+    els.board.addEventListener("animationend", function (event) {
+      if (event.animationName === "cellIn" && event.target.classList) {
+        event.target.classList.remove("enter");
+      }
+    });
+
+    els.modalClose.addEventListener("click", function () {
+      if (state.currentModal && state.currentModal.dismissible) closeModal();
+    });
+    els.modalRoot.addEventListener("click", function (event) {
+      if (event.target.classList.contains("modal-backdrop")) {
+        if (state.currentModal && state.currentModal.dismissible) closeModal();
+      }
+    });
+    els.modalRoot.addEventListener("keydown", trapModalFocus);
+
+    window.addEventListener("resize", function () {
+      updateBoardSizing();
+      positionToast();
+    });
+    window.addEventListener("blur", cancelBoardDrag);
+    if (window.ResizeObserver) {
+      const resizeObserver = new ResizeObserver(function () {
+        updateBoardSizing();
+      });
+      resizeObserver.observe(els.board);
+    }
+
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) cancelBoardDrag();
+      state.lastTick = performance.now();
+    });
+
+    document.addEventListener("keydown", function (event) {
+      if (!state.modalOpen && state.status === "playing" && !state.loading) {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+          event.preventDefault();
+          undoMove();
+        }
+      }
+    });
+
+    window.setInterval(tickTimer, 200);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 初始化
+  // ---------------------------------------------------------------------------
+
+  function init() {
+    cacheElements();
+    state.store = loadStore();
+    state.settings = state.store.settings;
+    state.progress = state.store.progress;
+
+    const params = new URLSearchParams(window.location.search);
+    const queryDifficulty = params.get("difficulty");
+    const queryLevel = Number(params.get("level"));
+    if (DIFF_META[queryDifficulty] && Number.isInteger(queryLevel) && queryLevel >= 1 && queryLevel <= MAX_LEVEL) {
+      state.difficulty = queryDifficulty;
+      state.level = queryLevel;
+    } else {
+      state.difficulty = state.store.current.difficulty;
+      state.level = state.store.current.level;
+    }
+
+    state.currentAnimal = getAnimalFor(state.difficulty, state.level);
+    setTheme(state.settings.theme, { persist: false });
+    setColorblind(!!state.settings.colorblind, { persist: false, silent: true });
+    applyAnimalVisuals();
+    updateLevelHeader();
+    updateProgressUI();
+    updateTools();
+    bindEvents();
+
+    state.initialized = true;
+    startLevel(state.difficulty, state.level);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+
+  // 暴露少量只读入口，方便调试和自动化验收。
+  window.CatSudoku = {
+    getState: function () {
+      return {
+        difficulty: state.difficulty,
+        level: state.level,
+        n: state.n,
+        status: state.status,
+        loading: state.loading,
+        hearts: state.hearts,
+        hintsLeft: state.hintsLeft,
+        findsLeft: state.findsLeft,
+        autosLeft: state.autosLeft,
+        secondsLeft: state.secondsLeft,
+        currentAnimal: state.currentAnimal ? state.currentAnimal.id : null,
+        puzzle: state.puzzle,
+      };
+    },
+    openLevelPicker: openLevelPicker,
+    startLevel: startLevel,
+  };
+})();

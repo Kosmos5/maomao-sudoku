@@ -1,0 +1,13 @@
+{
+  "name": "maomao-sudoku",
+  "version": "1.0.0",
+  "private": true,
+  "description": "猫猫数独 · 动物方块：浏览器内运行的 Animal Queens 逻辑游戏，支持多种动物与唯一解关卡生成。",
+  "scripts": {
+    "test": "node tests/core.test.js",
+    "stress": "node tests/stress.js 6"
+  },
+  "engines": {
+    "node": ">=16"
+  }
+}
