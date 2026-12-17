@@ -72,6 +72,7 @@
     findTarget: null,
     cellCooldown: null,
     dragState: null,
+    pendingClick: null,
     pointerClickIgnoreUntil: 0,
     lastPointerEndAt: 0,
     lastPointerType: null,
@@ -90,6 +91,8 @@
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const pointerEventsSupported = typeof window.PointerEvent === "function";
   const POINTER_CLICK_IGNORE_MS = 200;
+  // 同一格的第二次激活在这个窗口内会按双击处理；第一次单击已立即生效。
+  const DOUBLE_CLICK_WINDOW_MS = 300;
 
   let audioContext = null;
 
@@ -293,11 +296,19 @@
     }, 20);
   }
 
+  function cancelPendingClick() {
+    const pending = state.pendingClick;
+    if (!pending) return;
+    if (pending.timer) window.clearTimeout(pending.timer);
+    state.pendingClick = null;
+  }
+
   function clearPendingTimers() {
     for (let i = 0; i < state.pendingTimers.length; i += 1) {
       window.clearTimeout(state.pendingTimers[i]);
     }
     state.pendingTimers = [];
+    cancelPendingClick();
   }
 
   function rememberTimer(id) {
@@ -846,45 +857,96 @@
     updateTools();
   }
 
-  function handleCellTap(r, c) {
-    if (state.status !== "playing" || state.loading || state.modalOpen) return;
-    const now = performance.now();
-    if (
+  function cellOnCooldown(r, c, now) {
+    return !!(
       state.cellCooldown &&
       state.cellCooldown.r === r &&
       state.cellCooldown.c === c &&
       now < state.cellCooldown.until
-    ) {
+    );
+  }
+
+  function handleCellTap(r, c) {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    const now = performance.now();
+    if (cellOnCooldown(r, c, now)) return;
+
+    const pending = state.pendingClick;
+    const canMergeDouble =
+      pending &&
+      pending.runId === state.runId &&
+      pending.r === r &&
+      pending.c === c &&
+      now - pending.at <= DOUBLE_CLICK_WINDOW_MS &&
+      pending.snapshot &&
+      state.history.length > 0 &&
+      state.history[state.history.length - 1] === pending.snapshot;
+
+    if (canMergeDouble) {
+      const originalState = pending.originalState;
+      cancelPendingClick();
+      clearFindTarget();
+
+      // 双击动物：第一次单击已经清除了动物，这就是双击的最终结果。
+      if (originalState === 1) return;
+
+      // 双击空格但位置错误：保留第一次单击生成的 ×，只扣爱心。
+      if (originalState === 0 && !state.solutionSet.has(Core.cellKey(r, c))) {
+        loseHeartForMistake(r, c);
+        return;
+      }
+
+      // 其余双击：先撤掉第一次双击的中间状态，再按一次完整的“放动物”执行。
+      state.history.pop();
+      state.board = pending.snapshot;
+      renderBoardFromModel();
+      attemptAnimalPlacement(r, c);
       return;
     }
+
+    // 上一格的一次单击已经生效；结束双击判定后，把本次当新的单击处理。
+    if (pending) cancelPendingClick();
+
     clearFindTarget();
     const current = state.board[r][c];
-    if (current === 0) {
-      pushHistory();
+    let action = null;
+    if (current === 0) action = "mark";
+    else if (current === 2) action = "unmark";
+    else if (current === 1) action = "remove-animal";
+    if (!action) return;
+
+    pushHistory();
+    if (action === "mark") {
       paintCell(r, c, 2);
       playSound("mark");
-      afterBoardChange();
-    } else if (current === 2) {
-      attemptAnimalPlacement(r, c, false);
-    } else if (current === 1) {
-      pushHistory();
+    } else {
       paintCell(r, c, 0);
       playSound("remove");
-      afterBoardChange();
     }
+    afterBoardChange();
+
+    const pendingClick = {
+      r: r,
+      c: c,
+      at: now,
+      originalState: current,
+      snapshot: state.history[state.history.length - 1],
+      runId: state.runId,
+      timer: 0,
+    };
+    pendingClick.timer = window.setTimeout(function () {
+      if (state.pendingClick === pendingClick) {
+        state.pendingClick = null;
+      }
+    }, DOUBLE_CLICK_WINDOW_MS);
+    state.pendingClick = pendingClick;
   }
 
   function handleCellContext(r, c) {
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
     const now = performance.now();
-    if (
-      state.cellCooldown &&
-      state.cellCooldown.r === r &&
-      state.cellCooldown.c === c &&
-      now < state.cellCooldown.until
-    ) {
-      return;
-    }
+    if (cellOnCooldown(r, c, now)) return;
+    cancelPendingClick();
     clearFindTarget();
     const current = state.board[r][c];
     if (current === 1) {
@@ -961,6 +1023,7 @@
   }
 
   function cancelBoardDrag() {
+    cancelPendingClick();
     const drag = state.dragState;
     if (!drag) return;
     clearBoardDrag(drag);
@@ -1013,6 +1076,7 @@
       const dy = event.clientY - drag.startY;
       if (dx * dx + dy * dy < drag.threshold * drag.threshold) return;
       drag.dragging = true;
+      cancelPendingClick();
       clearFindTarget();
       els.board.classList.add("is-x-painting");
     }
@@ -1197,6 +1261,7 @@
 
   function undoMove() {
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    cancelPendingClick();
     if (state.history.length === 0) return;
     const previous = state.history.pop();
     state.board = previous;
@@ -1213,6 +1278,7 @@
 
   function useFind() {
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    cancelPendingClick();
     if (state.findsLeft <= 0) {
       showToast("查找次数用完了，试试提示吧");
       return;
@@ -1261,6 +1327,7 @@
 
   function useHint() {
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    cancelPendingClick();
     if (state.hintsLeft <= 0) {
       showToast("提示次数用完了，试试查找或自动排除");
       return;
@@ -1318,6 +1385,7 @@
 
   function useAutoExclude() {
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    cancelPendingClick();
     if (state.autosLeft <= 0) {
       showToast("自动排除次数用完了");
       return;
@@ -1680,7 +1748,7 @@
       "</section>" +
       '<div class="help-callout">' +
       icon("paw", "icon--solid") +
-      '<p><strong>点格子的顺序：</strong>点一下标 ×，再点一下放动物，再点一下清空。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物。<br>放对动物后，会自动把所在行、列以及周围八格的其他格子标成 ×；放错动物会消耗 1 颗爱心。爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
+      '<p><strong>操作方式：</strong>单击空白格标 ×，再单击 × 取消；双击空白格或 × 尝试放动物；单击动物可以清除。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物；键盘上快速按两次 Enter 或空格键等同于双击。<br>放对动物后，会自动把所在行、列以及周围八格的其他格子标成 ×；放错动物会消耗 1 颗爱心。爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
       "</div>" +
       '<div class="modal-note">每关只有唯一解。首次生成会用求解器反复验证；棋盘上的颜色区域、钥匙布局和初始可推格都来自同一套生成规则。</div>' +
       '<div class="modal-actions">' +
@@ -2163,7 +2231,7 @@
             !state.modalOpen &&
             !state.loading
           ) {
-            showToast("点一下标 ×，再点一下放动物；按住滑动可连续标 ×", 3800);
+            showToast("单击标 × / 取消 ×，双击放动物；按住滑动连续标 ×", 3800);
             state.store.seenTip = true;
             saveStore();
           }
@@ -2307,6 +2375,20 @@
     });
 
     if (pointerEventsSupported) {
+      // 点到工具栏、标题、弹窗或棋盘外时结束待判定的双击窗口；第一次单击
+      // 已经生效，这里只是不让很久之后的点击被误判成双击。
+      document.addEventListener(
+        "pointerdown",
+        function (event) {
+          if (!state.pendingClick) return;
+          const target = event.target;
+          const cell =
+            target && typeof target.closest === "function" ? target.closest(".cell") : null;
+          if (cell && els.board.contains(cell)) return;
+          cancelPendingClick();
+        },
+        true
+      );
       els.board.addEventListener("pointerdown", handleBoardPointerDown);
       // 移动与抬起挂到 window，鼠标/手指划出棋盘甚至划出棋盘按钮时也能
       // 结束本次滑动；只有按住棋盘格子的那一次 pointerdown 会进入状态。
