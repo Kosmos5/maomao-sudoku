@@ -108,8 +108,8 @@
         colorblind: false,
       },
       progress: { easy: {}, medium: {}, hard: {} },
-      // 首次打开直接展示与参考图一致的第 195 关 · 困难（11×11）。
-      current: { difficulty: "hard", level: 195 },
+      // 新访客从第 1 关开始；之后以本地缓存中的 current 为准。
+      current: { difficulty: "hard", level: 1 },
       seenTip: false,
     };
   }
@@ -898,6 +898,7 @@
       pushHistory();
       if (state.solutionSet.has(Core.cellKey(r, c))) {
         paintCell(r, c, 1);
+        markDirectExclusions(r, c);
         playSound("place");
         afterBoardChange();
         checkForWin();
@@ -1103,6 +1104,7 @@
     }
     pushHistory();
     paintCell(r, c, 1);
+    markDirectExclusions(r, c);
     playSound("place");
     afterBoardChange();
     checkForWin();
@@ -1294,17 +1296,13 @@
   }
 
   function markDirectExclusions(r, c) {
-    const region = state.regions[r][c];
     const cells = new Set();
+    // 同一行、同一列的其他格子。
     for (let i = 0; i < state.n; i += 1) {
       cells.add(r * state.n + i);
       cells.add(i * state.n + c);
     }
-    for (let rr = 0; rr < state.n; rr += 1) {
-      for (let cc = 0; cc < state.n; cc += 1) {
-        if (state.regions[rr][cc] === region) cells.add(rr * state.n + cc);
-      }
-    }
+    // 周围八格（含斜角）。
     const neighbors = Core.neighbors8(r, c, state.n);
     neighbors.forEach(function (cell) {
       cells.add(cell[0] * state.n + cell[1]);
@@ -1674,7 +1672,7 @@
       '<div class="modal-section-title">怎么操作</div>' +
       '<div class="help-tools">' +
       helpTool("search", "查找", "消耗 1 次，高亮一个只靠当前标记就能确定的格子：可能是一只动物，也可能是一个可以排除的空格。") +
-      helpTool("bulb", "提示", "消耗 1 次，直接放下一只正确的动物，并顺手标出能确定的空格。") +
+      helpTool("bulb", "提示", "消耗 1 次，直接放下一只正确的动物，并自动标出同行、同列及周围八格的 ×。") +
       helpTool("wand", "自动排除", "消耗 1 次，把当前逻辑能确定不能放动物的空格标成 ×。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
@@ -1682,7 +1680,7 @@
       "</section>" +
       '<div class="help-callout">' +
       icon("paw", "icon--solid") +
-      '<p><strong>点格子的顺序：</strong>点一下标 ×，再点一下放动物，再点一下清空。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物。<br>放错动物会消耗 1 颗爱心；爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
+      '<p><strong>点格子的顺序：</strong>点一下标 ×，再点一下放动物，再点一下清空。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物。<br>放对动物后，会自动把所在行、列以及周围八格的其他格子标成 ×；放错动物会消耗 1 颗爱心。爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
       "</div>" +
       '<div class="modal-note">每关只有唯一解。首次生成会用求解器反复验证；棋盘上的颜色区域、钥匙布局和初始可推格都来自同一套生成规则。</div>' +
       '<div class="modal-actions">' +
