@@ -2,6 +2,9 @@
 
 一个打开浏览器就能玩的 Animal Queens / 猫猫数独类逻辑游戏。界面布局、配色和操作气氛参考了所提供的「猫猫方块」截图；棋盘上的主角可以从橘猫换成小狗、狐狸、熊猫、小青蛙等 12 种动物；关卡生成与唯一解校验按 `猫猫数独.xlsx` 的规则重建。
 
+**在线试玩：** [https://kosmos5.github.io/maomao-sudoku/](https://kosmos5.github.io/maomao-sudoku/)  
+**GitHub 仓库：** [https://github.com/Kosmos5/maomao-sudoku](https://github.com/Kosmos5/maomao-sudoku)
+
 > 首次打开会直接进入 **第 195 关 · 困难**（11×11），方便对照参考图。  
 > 点击顶部「第 195 关」或右侧的「困难」标签，可随时切换到任意难度和关卡。
 
