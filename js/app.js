@@ -1759,6 +1759,7 @@
   function openHelp() {
     if (!canOpenMenu()) return;
     const animal = state.currentAnimal.emoji;
+    const hasTutorial = !!(state.puzzle && state.puzzle.tutorial);
     const html =
       '<header class="modal-header">' +
       '<div class="modal-kicker">HOW TO PLAY</div>' +
@@ -1795,7 +1796,7 @@
       '<div class="modal-section-title">三个常用推理技巧</div>' +
       '<div class="help-tools">' +
       helpTool("search", "看同一行/列", "某个颜色的全部格子都在同一行或同一列时，这一行/列的其他格子可以先排除。") +
-      helpTool("bulb", "看两个候选", "只剩两个候选格的颜色，这两格周围八格都不能放别的动物；结合其他颜色还能继续反推。") +
+      helpTool("bulb", "看两个候选", "只剩两个候选格的颜色可以锁住一行或一列；这两格周围八格也不能放别的动物。若另一个颜色只出现在相邻两行或两列，还能把两色一起锁进这两行或两列，排除其中的其他颜色。") +
       helpTool("wand", "看两行/两列", "两行或两列里只出现两种颜色时，这两色的动物都被锁在这两行或两列里，外面的同色格可以先排除。") +
       "</div>" +
       "</section>" +
@@ -1806,6 +1807,9 @@
       '<div class="modal-note">每关只有唯一解。首次生成会用求解器反复验证；棋盘上的颜色区域、钥匙布局和初始可推格都来自同一套生成规则。</div>' +
       '<div class="modal-actions">' +
       '<button class="btn btn--secondary" type="button" data-action="replay-guide">重看新手引导</button>' +
+      (hasTutorial
+        ? '<button class="btn btn--secondary" type="button" data-action="replay-tutorial">重看本关提示</button>'
+        : "") +
       '<button class="btn btn--primary" type="button" data-action="close-help">知道啦，开始寻找</button>' +
       "</div>";
     showModal({
@@ -1816,6 +1820,12 @@
           const closeButton = event.target.closest('[data-action="close-help"]');
           if (closeButton) {
             closeModal();
+            return;
+          }
+          const replayTipButton = event.target.closest('[data-action="replay-tutorial"]');
+          if (replayTipButton && state.puzzle && state.puzzle.tutorial) {
+            closeModal({ restoreFocus: false, skipOnClose: true });
+            showGuideTip(state.level, state.puzzle.tutorial);
             return;
           }
           const replayButton = event.target.closest('[data-action="replay-guide"]');
@@ -2097,9 +2107,52 @@
           }
         });
       });
-      title = "新技巧：两个候选，先看周围";
-      lead =
-        "高亮的两格属于同一种颜色，其中必有一只是动物。动物不能相邻，所以这两格周围八格都不能放别的动物；可以先把它们标成 ×。如果某个颜色因此完全没有位置，还能反过来排除这两个候选。";
+      if (tutorial.lock) {
+        const lock = tutorial.lock;
+        const lineWord = lock.axis === "row" ? "行" : "列";
+        const keyLines = new Set(
+          tutorial.cells.map(function (cell) {
+            return lock.axis === "row" ? cell[0] : cell[1];
+          })
+        );
+        if (keyLines.size === 1) {
+          const keyLine = keyLines.values().next().value;
+          for (let i = 0; i < n; i += 1) {
+            const keyLineCell = lock.axis === "row" ? [keyLine, i] : [i, keyLine];
+            if (regions[keyLineCell[0]][keyLineCell[1]] !== tutorial.region) {
+              marked.add(guideKey(keyLineCell[0], keyLineCell[1]));
+            }
+            const lockLineCell = lock.axis === "row" ? [lock.line, i] : [i, lock.line];
+            if (regions[lockLineCell[0]][lockLineCell[1]] !== lock.region) {
+              marked.add(guideKey(lockLineCell[0], lockLineCell[1]));
+            }
+          }
+          title = "新技巧：两个候选，锁住两" + lineWord;
+          lead =
+            "高亮的两格属于同一种颜色，而且都在同一" +
+            lineWord +
+            "，所以这个颜色一定占这一" +
+            lineWord +
+            "；动物不能相邻，两格周围八格也不能再放别的动物。另一个颜色只出现在相邻两" +
+            lineWord +
+            "，去掉已被占的" +
+            lineWord +
+            "后，它只能落在另一" +
+            lineWord +
+            "。于是两色锁住两" +
+            lineWord +
+            "：这两" +
+            lineWord +
+            "里其他颜色的格子，以及另一个颜色在已占" +
+            lineWord +
+            "里的候选，都可以先排除。";
+        }
+      }
+      if (!title) {
+        title = "新技巧：两个候选，先看周围";
+        lead =
+          "高亮的两格属于同一种颜色，其中必有一只是动物。动物不能相邻，所以这两格周围八格都不能放别的动物；可以先把它们标成 ×。如果某个颜色因此完全没有位置，还能反过来排除这两个候选。";
+      }
     } else if (tutorial.kind === "two-line") {
       for (let i = 0; i < n; i += 1) {
         const first =

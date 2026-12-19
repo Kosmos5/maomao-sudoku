@@ -236,6 +236,34 @@ function testGuideLevels() {
       puzzle.tutorial.cells.forEach(function (cell) {
         assert.equal(puzzle.regions[cell[0]][cell[1]], puzzle.tutorial.region);
       });
+      const lock = puzzle.tutorial.lock;
+      assert.ok(lock, "第 7 关需要第二个颜色被逼入相邻列的子集关系");
+      assert.equal(lock.region, 5);
+      assert.equal(lock.axis, "col");
+      assert.equal(lock.line, 4);
+      const keyLine = puzzle.tutorial.cells[0][1];
+      const groups = core.regionCells(puzzle.regions, puzzle.n);
+      groups[puzzle.tutorial.region].forEach(function (cell) {
+        assert.equal(cell[1], keyLine, "第 7 关的主颜色应全部位于同一列");
+      });
+      groups[lock.region].forEach(function (cell) {
+        assert.ok(
+          cell[1] === keyLine || cell[1] === lock.line,
+          "第 7 关的第二个颜色只能出现在被锁的两列中"
+        );
+      });
+      assert.ok(
+        groups[lock.region].some(function (cell) {
+          return cell[1] === keyLine;
+        }),
+        "第二个颜色必须有一部分候选在已被占的列"
+      );
+      assert.ok(
+        groups[lock.region].some(function (cell) {
+          return cell[1] === lock.line;
+        }),
+        "第二个颜色必须能被逼到另一列"
+      );
     }
     if (level === 9) {
       assert.equal(puzzle.tutorial.kind, "two-line");
