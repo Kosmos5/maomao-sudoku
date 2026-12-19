@@ -69,8 +69,8 @@
     currentModal: null,
     lastFocusedElement: null,
     currentAnimal: null,
-    findTarget: null,
-    hintXMarks: new Map(),
+    hintTarget: null,
+    findXMarks: new Map(),
     cellCooldown: null,
     dragState: null,
     pendingClick: null,
@@ -716,11 +716,11 @@
     setBadge(els.badgeAuto, state.autosLeft);
     els.btnUndo.title = "撤回上一步（Ctrl+Z）";
     els.btnFind.title = active
-      ? "查找一个可以确定的格子（剩余 " + state.findsLeft + " 次）"
-      : "查找一个可以确定的格子";
+      ? "查找可以打叉的格子（剩余 " + state.findsLeft + " 次）"
+      : "查找可以打叉的格子";
     els.btnHint.title = active
-      ? "提示下一步可以打叉的格子（剩余 " + state.hintsLeft + " 次）"
-      : "提示下一步可以打叉的格子";
+      ? "提示一只正确动物的位置和判断（剩余 " + state.hintsLeft + " 次）"
+      : "提示一只正确动物的位置和判断";
     els.btnAuto.title = active
       ? "自动排除可以确定的空格（剩余 " + state.autosLeft + " 次）"
       : "自动排除可以确定的空格";
@@ -831,40 +831,40 @@
     }, 1300);
   }
 
-  function clearFindTarget() {
-    if (!state.findTarget) return;
-    const key = state.findTarget.r + "-" + state.findTarget.c;
+  function clearHintTarget() {
+    if (!state.hintTarget) return;
+    const key = state.hintTarget.r + "-" + state.hintTarget.c;
     const cell = document.getElementById("cell-" + key);
-    if (cell) cell.classList.remove("find-target");
-    state.findTarget = null;
+    if (cell) cell.classList.remove("hint-target");
+    state.hintTarget = null;
   }
 
-  function clearHintXMarks() {
-    if (!state.hintXMarks || state.hintXMarks.size === 0) return;
-    state.hintXMarks.forEach(function (cell) {
+  function clearFindXMarks() {
+    if (!state.findXMarks || state.findXMarks.size === 0) return;
+    state.findXMarks.forEach(function (cell) {
       const node = getCell(cell.r, cell.c);
-      if (node) node.classList.remove("hint-x-target");
+      if (node) node.classList.remove("find-x-target");
     });
-    state.hintXMarks.clear();
+    state.findXMarks.clear();
   }
 
-  function removeHintXMark(r, c) {
+  function removeFindXMark(r, c) {
     const key = r + "-" + c;
-    const item = state.hintXMarks.get(key);
+    const item = state.findXMarks.get(key);
     if (!item) return;
     const node = getCell(item.r, item.c);
-    if (node) node.classList.remove("hint-x-target");
-    state.hintXMarks.delete(key);
+    if (node) node.classList.remove("find-x-target");
+    state.findXMarks.delete(key);
   }
 
-  function highlightHintXMarks(targets) {
-    clearHintXMarks();
+  function highlightFindXMarks(targets) {
+    clearFindXMarks();
     targets.forEach(function (target) {
       const key = target.r + "-" + target.c;
       const node = getCell(target.r, target.c);
       if (!node) return;
-      node.classList.add("hint-x-target");
-      state.hintXMarks.set(key, { r: target.r, c: target.c });
+      node.classList.add("find-x-target");
+      state.findXMarks.set(key, { r: target.r, c: target.c });
     });
   }
 
@@ -949,8 +949,8 @@
     if (canMergeDouble) {
       const originalState = pending.originalState;
       cancelPendingClick();
-      clearFindTarget();
-      clearHintXMarks();
+      clearHintTarget();
+      clearFindXMarks();
 
       // 双击动物：第一次单击已经清除了动物，这就是双击的最终结果。
       if (originalState === 1) return;
@@ -972,7 +972,7 @@
     // 上一格的一次单击已经生效；结束双击判定后，把本次当新的单击处理。
     if (pending) cancelPendingClick();
 
-    clearFindTarget();
+    clearHintTarget();
     const current = state.board[r][c];
     let action = null;
     if (current === 0) action = "mark";
@@ -980,17 +980,17 @@
     else if (current === 1) action = "remove-animal";
     if (!action) return;
 
-    const clickedHintX = state.hintXMarks.has(r + "-" + c);
-    // 玩家把提示高亮的格子逐个标成 × 时保留其余高亮；
-    // 其他棋盘操作会结束这组提示。
-    if (!(action === "mark" && clickedHintX)) {
-      clearHintXMarks();
+    const clickedFindX = state.findXMarks.has(r + "-" + c);
+    // 玩家把查找高亮的格子逐个标成 × 时保留其余高亮；
+    // 其他棋盘操作会结束这组查找结果。
+    if (!(action === "mark" && clickedFindX)) {
+      clearFindXMarks();
     }
 
     pushHistory();
     if (action === "mark") {
       paintCell(r, c, 2);
-      removeHintXMark(r, c);
+      removeFindXMark(r, c);
       playSound("mark");
     } else {
       paintCell(r, c, 0);
@@ -1020,8 +1020,8 @@
     const now = performance.now();
     if (cellOnCooldown(r, c, now)) return;
     cancelPendingClick();
-    clearFindTarget();
-    clearHintXMarks();
+    clearHintTarget();
+    clearFindXMarks();
     const current = state.board[r][c];
     if (current === 1) {
       pushHistory();
@@ -1151,8 +1151,8 @@
       if (dx * dx + dy * dy < drag.threshold * drag.threshold) return;
       drag.dragging = true;
       cancelPendingClick();
-      clearFindTarget();
-      clearHintXMarks();
+      clearHintTarget();
+      clearFindXMarks();
       els.board.classList.add("is-x-painting");
     }
     paintDragPath(drag, drag.lastX, drag.lastY, event.clientX, event.clientY);
@@ -1269,7 +1269,7 @@
     cancelBoardDrag();
     state.status = "won";
     state.outcomePending = true;
-    clearFindTarget();
+    clearHintTarget();
     els.board.classList.add("is-locked");
     if (state.hearts < 0) state.hearts = 0;
 
@@ -1315,7 +1315,7 @@
     state.status = "lost";
     state.outcomePending = true;
     state.lastFailReason = reason;
-    clearFindTarget();
+    clearHintTarget();
     els.board.classList.add("is-locked");
     if (reason === "time") {
       state.secondsLeft = 0;
@@ -1340,8 +1340,8 @@
     if (state.history.length === 0) return;
     const previous = state.history.pop();
     state.board = previous;
-    clearFindTarget();
-    clearHintXMarks();
+    clearHintTarget();
+    clearFindXMarks();
     state.cellCooldown = null;
     renderBoardFromModel();
     playSound("remove");
@@ -1359,59 +1359,8 @@
       showToast("查找次数用完了，试试提示吧");
       return;
     }
-    clearFindTarget();
-    clearHintXMarks();
-    const logic = Core.propagateLogic(state.regions, state.n, state.board);
-    if (logic.contradiction) {
-      showToast("现在的标记有矛盾，先撤回几步看看吧");
-      return;
-    }
-    const starCandidates = [];
-    const crossCandidates = [];
-    for (let r = 0; r < state.n; r += 1) {
-      for (let c = 0; c < state.n; c += 1) {
-        if (state.board[r][c] !== 0) continue;
-        if (logic.board[r][c] === 1 && state.solutionSet.has(Core.cellKey(r, c))) {
-          starCandidates.push({ r: r, c: c });
-        } else if (logic.board[r][c] === 2 && !state.solutionSet.has(Core.cellKey(r, c))) {
-          crossCandidates.push({ r: r, c: c });
-        }
-      }
-    }
-    const target = starCandidates.length > 0 ? starCandidates[0] : crossCandidates[0];
-    if (!target) {
-      showToast("暂时没有能直接确定的格子，先放一只动物试试");
-      return;
-    }
-    state.findsLeft -= 1;
-    state.findsUsed += 1;
-    state.findTarget = target;
-    const cell = getCell(target.r, target.c);
-    if (cell) cell.classList.add("find-target");
-    updateTools();
-    const isStar = logic.board[target.r][target.c] === 1;
-    showToast(
-      isStar
-        ? "这里可以确定是一只" + state.currentAnimal.name
-        : "这里可以确定是空的，可以标记为 ×"
-    );
-    announce(
-      "查找结果：第 " + (target.r + 1) + " 行第 " + (target.c + 1) + " 列，"
-      + (isStar ? "可以放动物" : "可以标记叉号")
-    );
-    playSound("tool");
-  }
-
-  // 提示不再落子：只高亮当前逻辑可以确定为空、但玩家还没打叉的格子。
-  function useHint() {
-    if (state.status !== "playing" || state.loading || state.modalOpen) return;
-    cancelPendingClick();
-    if (state.hintsLeft <= 0) {
-      showToast("提示次数用完了，试试查找或自动排除");
-      return;
-    }
-    clearFindTarget();
-    clearHintXMarks();
+    clearHintTarget();
+    clearFindXMarks();
     const logic = Core.propagateLogic(state.regions, state.n, state.board);
     if (logic.contradiction) {
       showToast("现在的标记有矛盾，先撤回几步看看吧");
@@ -1430,19 +1379,176 @@
       }
     }
     if (targets.length === 0) {
-      showToast("当前没有能直接确定的打叉格，先试试查找或手动推理");
+      showToast("暂时没有能直接确定的打叉格，先自己推理一下");
       return;
     }
-    highlightHintXMarks(targets);
-    state.hintsLeft -= 1;
-    state.hintsUsed += 1;
+    highlightFindXMarks(targets);
+    state.findsLeft -= 1;
+    state.findsUsed += 1;
     afterBoardChange();
     showToast(
-      "提示：按当前盘面的基础排除，已高亮 " + targets.length + " 个可以打叉的格子。",
+      "查找：按当前盘面的基础排除，已高亮 " + targets.length + " 个可以打叉的格子。",
       5200
     );
     playSound("tool");
     announce("已高亮 " + targets.length + " 个可以打叉的格子");
+  }
+
+  function hintSingleReasons(r, c, board) {
+    if (board[r][c] !== 0) return [];
+    const n = state.n;
+    const groups = Core.regionCells(state.regions, n);
+    const reasons = [];
+    function check(kind, cells) {
+      let open = 0;
+      let animals = 0;
+      for (let i = 0; i < cells.length; i += 1) {
+        const value = board[cells[i][0]][cells[i][1]];
+        if (value === 1) animals += 1;
+        else if (value === 0) open += 1;
+      }
+      if (animals === 0 && open === 1) reasons.push({ kind: kind });
+    }
+    const rowCells = [];
+    const colCells = [];
+    for (let i = 0; i < n; i += 1) {
+      rowCells.push([r, i]);
+      colCells.push([i, c]);
+    }
+    check("row", rowCells);
+    check("col", colCells);
+    check("region", groups[state.regions[r][c]]);
+    return reasons;
+  }
+
+  function chooseHintTarget(available, logic) {
+    const availableKeys = new Set(
+      available.map(function (item) {
+        return Core.cellKey(item.r, item.c);
+      })
+    );
+    const contradiction = !!(logic && logic.contradiction);
+    if (!contradiction) {
+      const immediate = [];
+      available.forEach(function (item) {
+        if (state.board[item.r][item.c] !== 0) return;
+        const reasons = hintSingleReasons(item.r, item.c, state.board);
+        if (reasons.length > 0) {
+          immediate.push({
+            r: item.r,
+            c: item.c,
+            reasonType: "single",
+            reasons: reasons,
+          });
+        }
+      });
+      if (immediate.length > 0) {
+        immediate.sort(function (a, b) {
+          return (
+            b.reasons.length - a.reasons.length ||
+            a.r - b.r ||
+            a.c - b.c
+          );
+        });
+        return immediate[0];
+      }
+      if (logic && Array.isArray(logic.placements)) {
+        for (let i = 0; i < logic.placements.length; i += 1) {
+          const placement = logic.placements[i];
+          const key = Core.cellKey(placement.r, placement.c);
+          if (!availableKeys.has(key)) continue;
+          if (!state.solutionSet.has(key)) continue;
+          return {
+            r: placement.r,
+            c: placement.c,
+            reasonType: "logic",
+            reasons: [{ kind: placement.unitKind }],
+          };
+        }
+      }
+    }
+    return {
+      r: available[0].r,
+      c: available[0].c,
+      reasonType: "solution",
+      contradiction: contradiction,
+    };
+  }
+
+  function hintUnitName(r, c, kind) {
+    if (kind === "row") return "第 " + (r + 1) + " 行";
+    if (kind === "col") return "第 " + (c + 1) + " 列";
+    return "这个颜色区域";
+  }
+
+  function hintReasonText(choice) {
+    if (choice.contradiction) {
+      return "当前标记有矛盾，这一格按本关唯一解给出；建议先撤回几步检查 ×。";
+    }
+    if (choice.reasonType === "single") {
+      return (
+        hintUnitName(choice.r, choice.c, choice.reasons[0].kind) +
+        "只剩这一格能放动物。"
+      );
+    }
+    if (choice.reasonType === "logic") {
+      return (
+        "按当前盘面做基础排除后，" +
+        hintUnitName(choice.r, choice.c, choice.reasons[0].kind) +
+        "只剩这一格能放动物。"
+      );
+    }
+    return "如果该格不是正确位置的话，此关没有正确解。";
+  }
+
+  // 提示只高亮正确位置并说明判断，不直接落子。
+  function useHint() {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    cancelPendingClick();
+    if (state.hintsLeft <= 0) {
+      showToast("提示次数用完了，试试查找或自动排除");
+      return;
+    }
+    const available = [];
+    for (let r = 0; r < state.n; r += 1) {
+      const c = state.solution[r];
+      if (state.board[r][c] !== 1) available.push({ r: r, c: c });
+    }
+    if (available.length === 0) return;
+    const logic = Core.propagateLogic(state.regions, state.n, state.board);
+    const choice = chooseHintTarget(available, logic);
+    const target = { r: choice.r, c: choice.c };
+    const reason = hintReasonText(choice);
+    clearHintTarget();
+    clearFindXMarks();
+    state.hintTarget = target;
+    const cell = getCell(target.r, target.c);
+    if (cell) cell.classList.add("hint-target");
+    state.hintsLeft -= 1;
+    state.hintsUsed += 1;
+    afterBoardChange();
+    showToast(
+      "提示：第 " +
+        (target.r + 1) +
+        " 行第 " +
+        (target.c + 1) +
+        " 列是" +
+        state.currentAnimal.name +
+        "。" +
+        reason,
+      5200
+    );
+    playSound("hint");
+    announce(
+      "提示：第 " +
+        (target.r + 1) +
+        " 行第 " +
+        (target.c + 1) +
+        " 列是" +
+        state.currentAnimal.name +
+        "。" +
+        reason
+    );
   }
 
   function markDirectExclusions(r, c) {
@@ -1473,8 +1579,8 @@
       showToast("自动排除次数用完了");
       return;
     }
-    clearFindTarget();
-    clearHintXMarks();
+    clearHintTarget();
+    clearFindXMarks();
     const logic = Core.propagateLogic(state.regions, state.n, state.board);
     if (logic.contradiction) {
       showToast("现在的标记有矛盾，先撤回几步看看吧");
@@ -1509,7 +1615,7 @@
       })();
       showToast(
         hasStar
-          ? "已经能确定一些动物位置了，试试「查找」或「提示」吧"
+          ? "已经能确定一些动物位置了，试试「提示」吧"
           : "暂时没有能自动排除的格子"
       );
       return;
@@ -1904,8 +2010,8 @@
       '<section class="modal-section">' +
       '<div class="modal-section-title">怎么操作</div>' +
       '<div class="help-tools">' +
-      helpTool("search", "查找", "消耗 1 次，高亮一个只靠当前标记就能确定的格子：可能是一只动物，也可能是一个可以排除的空格。") +
-      helpTool("bulb", "提示", "消耗 1 次，按当前盘面的基础排除，高亮下一步可以打叉的格子；不直接放动物，也不自动打叉，玩家可以自己点击这些格子。") +
+      helpTool("search", "查找", "消耗 1 次，按当前盘面的基础排除，高亮可以打叉的格子；不直接放动物，也不自动打叉。") +
+      helpTool("bulb", "提示", "消耗 1 次，高亮一只正确动物的位置并说明判断，不自动落子；双击高亮格可以自行放置。") +
       helpTool("wand", "自动排除", "消耗 1 次，把当前逻辑能确定不能放动物的空格标成 ×。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
@@ -2784,8 +2890,8 @@
     state.hintsUsed = 0;
     state.findsUsed = 0;
     state.autosUsed = 0;
-    state.findTarget = null;
-    state.hintXMarks = new Map();
+    state.hintTarget = null;
+    state.findXMarks = new Map();
     state.cellCooldown = null;
     state.lastFailReason = null;
     state.outcomePending = false;

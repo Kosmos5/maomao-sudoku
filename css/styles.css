@@ -973,14 +973,16 @@ body.colorblind .cell-no {
   opacity: 1;
 }
 
-.cell.find-target {
+.cell.hint-target {
   z-index: 2;
-  animation: findPulse 1s ease-in-out infinite;
+  animation: hintTargetPulse 1s ease-in-out infinite;
 }
 
-.cell.hint-x-target {
+.cell.find-x-target {
   z-index: 2;
-  animation: hintXPulse 1.15s ease-in-out infinite;
+  outline: 2px dashed rgba(255, 255, 255, 0.95);
+  outline-offset: -4px;
+  animation: findXPulse 1.15s ease-in-out infinite;
 }
 
 .cell.is-shaking {
@@ -2341,7 +2343,7 @@ html[data-theme="dark"] .help-callout {
   }
 }
 
-@keyframes findPulse {
+@keyframes hintTargetPulse {
   0%,
   100% {
     box-shadow:
@@ -2361,7 +2363,7 @@ html[data-theme="dark"] .help-callout {
   }
 }
 
-@keyframes hintXPulse {
+@keyframes findXPulse {
   0%,
   100% {
     box-shadow:
