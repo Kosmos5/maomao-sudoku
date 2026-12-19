@@ -205,6 +205,37 @@ function testPropagationPlacements() {
   console.log("PASS 传播器记录每只动物的放置理由类型");
 }
 
+function testEliminationGroups() {
+  const puzzle = core.getGuidePuzzle(1);
+  const logic = core.propagateLogic(puzzle.regions, puzzle.n, null);
+  const groups = logic.eliminationGroups;
+  const allowedTypes = ["unit-has-animal", "subset", "neighbor"];
+  assert.ok(Array.isArray(groups), "传播器应返回排除分组");
+  assert.ok(groups.length > 0, "至少应有一个排除分组");
+  const solutionKeys = new Set(
+    puzzle.solution.map(function (c, r) {
+      return r + "," + c;
+    })
+  );
+  const seen = new Set();
+  groups.forEach(function (group) {
+    assert.ok(allowedTypes.indexOf(group.type) !== -1, "分组类型应可解释");
+    assert.ok(Array.isArray(group.cells) && group.cells.length > 0, "分组应包含新排除的格子");
+    group.cells.forEach(function (cell) {
+      const key = cell.r + "," + cell.c;
+      assert.equal(logic.board[cell.r][cell.c], 2, "分组格子必须是排除格");
+      assert.equal(solutionKeys.has(key), false, "分组格子不能在唯一解上");
+      assert.equal(seen.has(key), false, "同一格不应出现在多个分组中");
+      seen.add(key);
+    });
+  });
+  const xCount = logic.board.flat().filter(function (value) {
+    return value === 2;
+  }).length;
+  assert.equal(seen.size, xCount, "所有推断出的打叉格都应能归入某个分组");
+  console.log("PASS 传播器记录每步排除分组，可单独高亮一步");
+}
+
 function testDeterminism() {
   const a = core.generatePuzzle({ difficulty: "easy", level: 10 });
   const b = core.generatePuzzle({ difficulty: "easy", level: 10 });
@@ -353,6 +384,7 @@ function main() {
   testPlayerConflictHelpers();
   testPropagation();
   testPropagationPlacements();
+  testEliminationGroups();
   testDeterminism();
   testGuideLevels();
   testPatternLevels();

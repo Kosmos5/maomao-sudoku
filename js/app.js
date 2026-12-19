@@ -716,8 +716,8 @@
     setBadge(els.badgeAuto, state.autosLeft);
     els.btnUndo.title = "撤回上一步（Ctrl+Z）";
     els.btnFind.title = active
-      ? "查找可以打叉的格子（剩余 " + state.findsLeft + " 次）"
-      : "查找可以打叉的格子";
+      ? "查找一步能推断的打叉格（剩余 " + state.findsLeft + " 次）"
+      : "查找一步能推断的打叉格";
     els.btnHint.title = active
       ? "提示一只正确动物的位置和判断（剩余 " + state.hintsLeft + " 次）"
       : "提示一只正确动物的位置和判断";
@@ -1366,20 +1366,27 @@
       showToast("现在的标记有矛盾，先撤回几步看看吧");
       return;
     }
-    const targets = [];
-    for (let r = 0; r < state.n; r += 1) {
-      for (let c = 0; c < state.n; c += 1) {
-        if (
-          state.board[r][c] === 0 &&
-          logic.board[r][c] === 2 &&
-          !state.solutionSet.has(Core.cellKey(r, c))
-        ) {
-          targets.push({ r: r, c: c });
-        }
+    // 只取第一组仍有未打叉格子的排除分组，避免把所有可推 X 一次显示。
+    const groups = Array.isArray(logic.eliminationGroups)
+      ? logic.eliminationGroups
+      : [];
+    let targets = [];
+    for (let i = 0; i < groups.length; i += 1) {
+      const group = groups[i];
+      if (!group || !Array.isArray(group.cells)) continue;
+      const cells = group.cells.filter(function (cell) {
+        return (
+          state.board[cell.r][cell.c] === 0 &&
+          !state.solutionSet.has(Core.cellKey(cell.r, cell.c))
+        );
+      });
+      if (cells.length > 0) {
+        targets = cells;
+        break;
       }
     }
     if (targets.length === 0) {
-      showToast("暂时没有能直接确定的打叉格，先自己推理一下");
+      showToast("暂时没有下一步能推断的打叉格，可以试试提示");
       return;
     }
     highlightFindXMarks(targets);
@@ -1387,11 +1394,11 @@
     state.findsUsed += 1;
     afterBoardChange();
     showToast(
-      "查找：按当前盘面的基础排除，已高亮 " + targets.length + " 个可以打叉的格子。",
+      "查找：已高亮下一步能推断的 " + targets.length + " 个可以打叉的格子。",
       5200
     );
     playSound("tool");
-    announce("已高亮 " + targets.length + " 个可以打叉的格子");
+    announce("已高亮下一步能推断的 " + targets.length + " 个可以打叉的格子");
   }
 
   function hintSingleReasons(r, c, board) {
@@ -2010,7 +2017,7 @@
       '<section class="modal-section">' +
       '<div class="modal-section-title">怎么操作</div>' +
       '<div class="help-tools">' +
-      helpTool("search", "查找", "消耗 1 次，按当前盘面的基础排除，高亮可以打叉的格子；不直接放动物，也不自动打叉。") +
+      helpTool("search", "查找", "消耗 1 次，只高亮下一步或某一步推理能得出的打叉格，不会一次显示全部；不直接放动物，也不自动打叉。") +
       helpTool("bulb", "提示", "消耗 1 次，高亮一只正确动物的位置并说明判断，不自动落子；双击高亮格可以自行放置。") +
       helpTool("wand", "自动排除", "消耗 1 次，把当前逻辑能确定不能放动物的空格标成 ×。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +

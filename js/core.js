@@ -878,12 +878,20 @@
     let steps = 0;
     let contradiction = false;
     const placements = [];
+    const eliminationGroups = [];
 
-    function eliminate(r, c) {
+    function eliminate(r, c, group) {
       if (board[r][c] !== 0) return false;
       board[r][c] = 2;
       changed = true;
       steps += 1;
+      if (group) {
+        if (!group.cells) {
+          group.cells = [];
+          eliminationGroups.push(group);
+        }
+        group.cells.push({ r: r, c: c });
+      }
       return true;
     }
 
@@ -904,16 +912,16 @@
       for (let r = 0; r < n; r += 1) {
         const cells = [];
         for (let c = 0; c < n; c += 1) cells.push([r, c]);
-        out.push({ kind: "row", cells: cells });
+        out.push({ kind: "row", index: r, cells: cells });
       }
       for (let c = 0; c < n; c += 1) {
         const cells = [];
         for (let r = 0; r < n; r += 1) cells.push([r, c]);
-        out.push({ kind: "col", cells: cells });
+        out.push({ kind: "col", index: c, cells: cells });
       }
       const groups = regionCells(regions, n);
       for (let g = 0; g < n; g += 1) {
-        out.push({ kind: "region", cells: groups[g] });
+        out.push({ kind: "region", index: g, cells: groups[g] });
       }
       return out;
     }
@@ -972,8 +980,13 @@
           }
         }
         if (hasAnimal) {
+          const group = {
+            type: "unit-has-animal",
+            unitKind: unit.kind,
+            unitIndex: unit.index,
+          };
           for (let i = 0; i < unknown.length; i += 1) {
-            eliminate(unknown[i][0], unknown[i][1]);
+            eliminate(unknown[i][0], unknown[i][1], group);
           }
           continue;
         }
@@ -1002,6 +1015,14 @@
           if (a === b) continue;
           if (units[a].kind === units[b].kind) continue;
           if (!candidatesInside(candA, units[b].cells)) continue;
+          const group = {
+            type: "subset",
+            aKind: units[a].kind,
+            aIndex: units[a].index,
+            bKind: units[b].kind,
+            bIndex: units[b].index,
+            aCandidates: candA.length,
+          };
           for (let j = 0; j < units[b].cells.length; j += 1) {
             const r = units[b].cells[j][0];
             const c = units[b].cells[j][1];
@@ -1013,7 +1034,7 @@
                 break;
               }
             }
-            if (!inA) eliminate(r, c);
+            if (!inA) eliminate(r, c, group);
           }
         }
       }
@@ -1023,11 +1044,12 @@
         for (let c = 0; c < n; c += 1) {
           if (board[r][c] !== 1) continue;
           const ns = neighbors8(r, c, n);
+          const group = { type: "neighbor", animalR: r, animalC: c };
           for (let i = 0; i < ns.length; i += 1) {
             const nr = ns[i][0];
             const nc = ns[i][1];
             if (board[nr][nc] === 1) contradiction = true;
-            else if (board[nr][nc] === 0) eliminate(nr, nc);
+            else if (board[nr][nc] === 0) eliminate(nr, nc, group);
           }
         }
       }
@@ -1037,6 +1059,7 @@
       board: board,
       steps: steps,
       placements: placements,
+      eliminationGroups: eliminationGroups,
       contradiction: contradiction,
       solved:
         !contradiction &&
