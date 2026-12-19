@@ -1994,43 +1994,30 @@
   }
 
   function guideIntroSteps() {
-    const regions = [
-      [0, 0, 1, 1],
-      [0, 0, 1, 1],
-      [2, 2, 3, 3],
-      [2, 2, 3, 3],
-    ];
-    const cat = [0, 1];
-    const regionCells = [
-      [0, 0],
-      [0, 1],
-      [1, 0],
-      [1, 1],
-    ];
-    const neighborX = [
-      [0, 0],
-      [0, 2],
-      [1, 0],
-      [1, 1],
-      [1, 2],
-    ];
-    const lineX = [
-      [0, 0],
-      [0, 2],
-      [0, 3],
-      [1, 1],
-      [2, 1],
-      [3, 1],
-    ];
+    // 示意棋盘直接使用简单第 1 关的真实区域布局，因此它本身也是唯一解；
+    // 不再用四象限玩具棋盘，避免玩家把开局引导误当成一个多解关卡。
+    const introPuzzle = Core.getGuidePuzzle(1);
+    const n = introPuzzle.n;
+    const regions = introPuzzle.regions;
+    const cat = [0, introPuzzle.solution[0]];
+    const groups = Core.regionCells(regions, n);
+    const catRegion = regions[cat[0]][cat[1]];
+    const regionCells = groups[catRegion];
+    const neighborX = Core.neighbors8(cat[0], cat[1], n);
+    const lineX = [];
+    for (let i = 0; i < n; i += 1) {
+      if (i !== cat[1]) lineX.push([cat[0], i]);
+      if (i !== cat[0]) lineX.push([i, cat[1]]);
+    }
     return [
       {
         title: "先放下一只动物",
         lead:
           "进入棋盘后，双击格子放下一只动物。单击空白格会标 ×，再单击 × 会取消；双击 × 格也能放动物。按住滑动可以连续标 ×。",
         board: guideBoardHtml({
-          n: 4,
+          n: n,
           regions: regions,
-          highlight: guideSet([[0, 1]]),
+          highlight: guideSet([cat]),
           label: "操作示意：双击高亮的格子",
         }),
       },
@@ -2039,7 +2026,7 @@
         lead:
           "相同颜色的格子属于同一个区域。每个区域里只能有一只动物，区域里的其他格子不能放。",
         board: guideBoardHtml({
-          n: 4,
+          n: n,
           regions: regions,
           cat: cat,
           highlight: guideSet(regionCells),
@@ -2051,7 +2038,7 @@
         lead:
           "上下左右和四个斜角都不能有另一只动物。放对之后，同一行、同一列和周围八格会自动标 ×；也可以按住滑动快速标 ×。",
         board: guideBoardHtml({
-          n: 4,
+          n: n,
           regions: regions,
           cat: cat,
           marked: guideSet(neighborX),
@@ -2063,7 +2050,7 @@
         lead:
           "每一行、每一列也都只能有一只动物。把全部动物放完就通关。放错位置会消耗爱心，放对之后会自动排除同行、同列和周围八格。",
         board: guideBoardHtml({
-          n: 4,
+          n: n,
           regions: regions,
           cat: cat,
           marked: guideSet(lineX),
