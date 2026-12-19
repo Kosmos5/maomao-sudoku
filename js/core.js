@@ -1081,7 +1081,15 @@
   // 例如困难 1–9 关为 11×11，10–18 关为 12×12，19–27 关为 13×13。
   const LEVELS_PER_SIZE_BLOCK = 9;
 
+  // 简单难度的前 10 关是固定引导关卡：4×4 起步，逐步过渡到 6×6、7×7，
+  // 第 10 关用一块 8×8 的图案关作为阶段毕业。后续关卡仍沿用 6/7/8 的
+  // 尺寸循环，和原本的简单难度节奏衔接。
+  const GUIDE_SIZES = [4, 4, 5, 5, 5, 6, 6, 6, 7, 8];
+
   function nForLevel(difficulty, level) {
+    if (difficulty === "easy" && level >= 1 && level <= GUIDE_SIZES.length) {
+      return GUIDE_SIZES[level - 1];
+    }
     const cfg = DIFFICULTIES[difficulty] || DIFFICULTIES.easy;
     const safeLevel = Math.max(1, level);
     const block = Math.floor((safeLevel - 1) / LEVELS_PER_SIZE_BLOCK);
@@ -1154,17 +1162,596 @@
     };
   }
 
+  // ---------------------------------------------------------------------------
+  // 180° 中心对称 / 螺旋区域图案
+  // ---------------------------------------------------------------------------
+  //
+  // 让两个镜像位置上的格子同时分配给一对镜像区域，生成出来的布局在
+  // 180° 旋转下完全对称。偶数阶会形成两条互相咬合的镜像大区域，视觉上像
+  // 双螺旋；奇数阶保留一个中心大区域，形成中心对称图案。
+  // 为了保持挑战性，仍然只留下两把钥匙，并用成对移动把多余的 guard 扩大。
+
+  function mirrorCell(r, c, n) {
+    return [n - 1 - r, n - 1 - c];
+  }
+
+  function randomSymmetricSolution(rng, n) {
+    const half = Math.floor(n / 2);
+    const middle = Math.floor(n / 2);
+    const placement = new Array(n).fill(-1);
+    const usedCols = new Array(n).fill(false);
+    if (n % 2 === 1) {
+      placement[middle] = middle;
+      usedCols[middle] = true;
+    }
+    const candidates = [];
+    for (let c = 0; c < n; c += 1) {
+      if (n % 2 === 1 && c === middle) continue;
+      candidates.push(c);
+    }
+    function adjacentRowsConflict() {
+      for (let r = 0; r < n - 1; r += 1) {
+        if (placement[r] < 0 || placement[r + 1] < 0) continue;
+        if (Math.abs(placement[r] - placement[r + 1]) <= 1) return true;
+      }
+      return false;
+    }
+    function dfs(row) {
+      if (row === half) return true;
+      const mirrorRow = n - 1 - row;
+      const order = shuffle(candidates, rng);
+      for (let i = 0; i < order.length; i += 1) {
+        const c = order[i];
+        const mc = n - 1 - c;
+        if (usedCols[c] || usedCols[mc]) continue;
+        placement[row] = c;
+        placement[mirrorRow] = mc;
+        usedCols[c] = true;
+        usedCols[mc] = true;
+        if (!adjacentRowsConflict() && dfs(row + 1)) return true;
+        placement[row] = -1;
+        placement[mirrorRow] = -1;
+        usedCols[c] = false;
+        usedCols[mc] = false;
+      }
+      return false;
+    }
+    return dfs(0) ? placement : null;
+  }
+
+  function symmetricGuardPairCount(n) {
+    return Math.max(1, Math.floor((n - 2) / 2));
+  }
+
+  function buildSymmetricBase(n, solution, guardPairCount, rng) {
+    const regions = makeMatrix(n, -1);
+    const sizes = new Array(n).fill(0);
+    for (let r = 0; r < n; r += 1) {
+      regions[r][solution[r]] = r;
+      sizes[r] = 1;
+    }
+
+    const half = Math.floor(n / 2);
+    const pairs = [];
+    for (let g = 0; g < half; g += 1) pairs.push([g, n - 1 - g]);
+    const chosenPairs = shuffle(pairs, rng).slice(
+      0,
+      Math.min(guardPairCount, pairs.length)
+    );
+    const guardSet = new Set();
+    for (let i = 0; i < chosenPairs.length; i += 1) {
+      guardSet.add(chosenPairs[i][0]);
+      guardSet.add(chosenPairs[i][1]);
+    }
+
+    // 每个 guard 区域先长一格；镜像区域必须同时拿到镜像位置。
+    for (let i = 0; i < chosenPairs.length; i += 1) {
+      const a = chosenPairs[i][0];
+      const b = chosenPairs[i][1];
+      const options = neighbors4(a, solution[a], n).filter(function (cell) {
+        if (regions[cell[0]][cell[1]] !== -1) return false;
+        const mirror = mirrorCell(cell[0], cell[1], n);
+        return regions[mirror[0]][mirror[1]] === -1;
+      });
+      if (options.length === 0) return null;
+      const cell = options[randomInt(rng, options.length)];
+      const mirror = mirrorCell(cell[0], cell[1], n);
+      regions[cell[0]][cell[1]] = a;
+      regions[mirror[0]][mirror[1]] = b;
+      sizes[a] += 1;
+      sizes[b] += 1;
+    }
+
+    const possiblePairs = [];
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c < n; c += 1) {
+        const mirror = mirrorCell(r, c, n);
+        if (r * n + c >= mirror[0] * n + mirror[1]) continue;
+        possiblePairs.push({ r: r, c: c, mr: mirror[0], mc: mirror[1] });
+      }
+    }
+
+    let steps = 0;
+    while (true) {
+      const remaining = possiblePairs.filter(function (pair) {
+        return regions[pair.r][pair.c] === -1 || regions[pair.mr][pair.mc] === -1;
+      });
+      if (remaining.length === 0) break;
+      steps += 1;
+      if (steps > n * n * 3) return null;
+
+      const frontier = [];
+      for (let i = 0; i < remaining.length; i += 1) {
+        const pair = remaining[i];
+        if (regions[pair.r][pair.c] !== -1 || regions[pair.mr][pair.mc] !== -1) continue;
+        const allowed = [];
+        const around = neighbors4(pair.r, pair.c, n);
+        for (let j = 0; j < around.length; j += 1) {
+          const a = regions[around[j][0]][around[j][1]];
+          if (a < 0 || guardSet.has(a)) continue;
+          const b = n - 1 - a;
+          if (guardSet.has(b)) continue;
+          const mirrorAdjacent = neighbors4(pair.mr, pair.mc, n).some(function (cell) {
+            return regions[cell[0]][cell[1]] === b;
+          });
+          if (!mirrorAdjacent) continue;
+          if (allowed.indexOf(a) === -1) allowed.push(a);
+        }
+        if (allowed.length > 0) frontier.push({ pair: pair, allowed: allowed });
+      }
+      if (frontier.length === 0) return null;
+
+      const chosen = frontier[randomInt(rng, frontier.length)];
+      const a = chosen.allowed[randomInt(rng, chosen.allowed.length)];
+      const b = n - 1 - a;
+      regions[chosen.pair.r][chosen.pair.c] = a;
+      regions[chosen.pair.mr][chosen.pair.mc] = b;
+      if (a === b) {
+        sizes[a] += 2;
+      } else {
+        sizes[a] += 1;
+        sizes[b] += 1;
+      }
+    }
+
+    if (
+      sizes.some(function (size) {
+        return size < 2;
+      })
+    ) {
+      return null;
+    }
+    if (!validateRegions(regions, n, sizes).ok) return null;
+    return { regions: regions, sizes: sizes, guardSet: guardSet, pairs: chosenPairs };
+  }
+
+  /**
+   * 成对移动：x 从 donor 进入 recipient A，同时 x 的 180° 镜像从镜像 donor
+   * 进入镜像 recipient B。任何一步都检查连通性、形状和唯一解。
+   */
+  function tryMoveSymmetricPair(
+    regions,
+    sizes,
+    solution,
+    n,
+    recipient,
+    r,
+    c,
+    minDonorSize
+  ) {
+    const mirrorRecipient = n - 1 - recipient;
+    if (recipient === mirrorRecipient) return false;
+    const donor = regions[r][c];
+    if (donor === recipient || donor === mirrorRecipient) return false;
+    if (solution[r] === c) return false;
+    const mirror = mirrorCell(r, c, n);
+    if (solution[mirror[0]] === mirror[1]) return false;
+    const mirrorDonor = regions[mirror[0]][mirror[1]];
+    if (mirrorDonor !== n - 1 - donor) return false;
+    if (mirrorDonor === recipient || mirrorDonor === mirrorRecipient) return false;
+
+    if (donor === mirrorDonor) {
+      if (sizes[donor] - 2 < minDonorSize) return false;
+    } else if (
+      sizes[donor] - 1 < minDonorSize ||
+      sizes[mirrorDonor] - 1 < minDonorSize
+    ) {
+      return false;
+    }
+
+    regions[r][c] = recipient;
+    regions[mirror[0]][mirror[1]] = mirrorRecipient;
+    sizes[recipient] += 1;
+    sizes[mirrorRecipient] += 1;
+    sizes[donor] -= 1;
+    sizes[mirrorDonor] -= 1;
+
+    let ok =
+      sizes[donor] >= minDonorSize &&
+      sizes[mirrorDonor] >= minDonorSize &&
+      sizes[recipient] >= 2 &&
+      sizes[mirrorRecipient] >= 2;
+    if (ok) {
+      const groups = regionCells(regions, n);
+      ok =
+        regionConnected(regions, n, recipient, groups) &&
+        regionConnected(regions, n, mirrorRecipient, groups) &&
+        regionConnected(regions, n, donor, groups) &&
+        (donor === mirrorDonor ||
+          regionConnected(regions, n, mirrorDonor, groups));
+    }
+    if (ok) ok = validateRegions(regions, n, sizes).ok;
+    if (ok) ok = isUnique(regions, n, 3000);
+
+    if (!ok) {
+      regions[r][c] = donor;
+      regions[mirror[0]][mirror[1]] = mirrorDonor;
+      sizes[recipient] -= 1;
+      sizes[mirrorRecipient] -= 1;
+      sizes[donor] += 1;
+      sizes[mirrorDonor] += 1;
+      return false;
+    }
+    return true;
+  }
+
+  function growSymmetricGuardPair(
+    regions,
+    sizes,
+    solution,
+    n,
+    recipient,
+    minDonorSize,
+    rng
+  ) {
+    const mirrorRecipient = n - 1 - recipient;
+    let guard = 0;
+    while (sizes[recipient] < 4 && guard < n * n) {
+      guard += 1;
+      const boundary = [];
+      const seen = new Set();
+      const cells = regionCells(regions, n)[recipient];
+      for (let i = 0; i < cells.length; i += 1) {
+        const around = neighbors4(cells[i][0], cells[i][1], n);
+        for (let j = 0; j < around.length; j += 1) {
+          const key = cellKey(around[j][0], around[j][1]);
+          if (regions[around[j][0]][around[j][1]] === recipient) continue;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          boundary.push(around[j]);
+        }
+      }
+      const candidates = shuffle(boundary, rng).filter(function (cell) {
+        const donor = regions[cell[0]][cell[1]];
+        return (
+          donor !== recipient &&
+          donor !== mirrorRecipient &&
+          sizes[donor] > minDonorSize
+        );
+      });
+      let moved = false;
+      for (let i = 0; i < candidates.length; i += 1) {
+        if (
+          tryMoveSymmetricPair(
+            regions,
+            sizes,
+            solution,
+            n,
+            recipient,
+            candidates[i][0],
+            candidates[i][1],
+            minDonorSize
+          )
+        ) {
+          moved = true;
+          break;
+        }
+      }
+      if (!moved) break;
+    }
+    return sizes[recipient] >= 4;
+  }
+
+  function symmetricPatternStyle(n) {
+    // 偶数阶没有中心格，镜像对形成两条互相咬合的大区域，视觉上更接近
+    // 漩涡 / 双螺旋；奇数阶保留中心区域，视觉上更接近中心对称。
+    return n % 2 === 0 ? "spiral" : "center";
+  }
+
+  function patternStyleForLevel(difficulty, level, n) {
+    if (difficulty === "easy" && level <= GUIDE_SIZES.length) return null;
+    if (difficulty === "hard" && level === 195) return null;
+    const roll = hashString(
+      "animal-sudoku-pattern-v1:" + difficulty + ":" + level
+    ) % 100;
+    if (roll >= 14) return null;
+    return symmetricPatternStyle(n);
+  }
+
+  function tryGenerateSymmetricAttempt(difficulty, level, n, attemptSeed) {
+    const cfg = DIFFICULTIES[difficulty];
+    const rng = createRng(attemptSeed);
+    const solution = randomSymmetricSolution(rng, n);
+    if (!solution) return null;
+
+    const base = buildSymmetricBase(
+      n,
+      solution,
+      symmetricGuardPairCount(n),
+      rng
+    );
+    if (!base) return null;
+    if (!isUnique(base.regions, n, 50000)) return null;
+
+    const protectIndex = randomInt(rng, base.pairs.length);
+    const order = shuffle(
+      base.pairs.map(function (_, index) {
+        return index;
+      }),
+      rng
+    );
+    const protectedPair = base.pairs[protectIndex];
+    const regions = base.regions;
+    const sizes = base.sizes;
+
+    for (let i = 0; i < order.length; i += 1) {
+      const index = order[i];
+      if (index === protectIndex) continue;
+      const recipient = base.pairs[index][0];
+      if (
+        !growSymmetricGuardPair(
+          regions,
+          sizes,
+          solution,
+          n,
+          recipient,
+          4,
+          rng
+        )
+      ) {
+        return null;
+      }
+    }
+
+    const groups = regionCells(regions, n);
+    const finalSizes = groups.map(function (cells) {
+      return cells.length;
+    });
+    if (!validateRegions(regions, n, finalSizes).ok) return null;
+
+    const solve = countSolutions(regions, n, { limit: 2, maxNodes: 60000 });
+    if (solve.capped || solve.count !== 1) return null;
+
+    const keys = detectKeys(regions, n, finalSizes);
+    if (keys.length !== 2) return null;
+
+    const metrics = computeMetrics(regions, n, finalSizes, difficulty);
+    if (metrics.initialKnown < 1) return null;
+    // 不输出“初始逻辑就能填满全盘”的图案关；否则困难档会失去推理过程。
+    // 图案关仍可能比普通关更直观，但至少不会直接变成全自动答案板。
+    if (metrics.initialKnown >= n * n) return null;
+
+    return {
+      version: 1,
+      difficulty: difficulty,
+      difficultyLabel: cfg.label,
+      level: level,
+      n: n,
+      regions: cloneMatrix(regions),
+      solution: solution.slice(),
+      sizes: finalSizes.slice(),
+      keys: keys,
+      solutionCount: 1,
+      solveNodes: solve.nodes,
+      metrics: metrics,
+      seed: attemptSeed,
+      pattern: symmetricPatternStyle(n),
+      meta: {
+        hearts: cfg.hearts,
+        seconds: cfg.seconds,
+        hints: cfg.hints,
+        finds: cfg.finds,
+        autos: cfg.autos,
+        guardCount: base.guardSet.size,
+        protectedKeys: 2,
+        keyCount: keys.length,
+        pattern: symmetricPatternStyle(n),
+        protectedPair: protectedPair.slice(),
+      },
+    };
+  }
+
+  // 简单难度第 1–10 关的固定引导关卡。rows 用单字符区域编号表示每一行；
+  // 这样固定棋盘可以紧凑保存，也方便测试时逐格核对。
+  const GUIDE_LEVELS = [
+    {
+      n: 4,
+      seed: 1715486876,
+      rows: ["1100", "1112", "1112", "3322"],
+      solution: [2, 0, 3, 1],
+    },
+    {
+      n: 4,
+      seed: 236710361,
+      rows: ["1000", "1002", "3302", "3333"],
+      solution: [2, 0, 3, 1],
+    },
+    {
+      n: 5,
+      seed: 4259879737,
+      rows: ["10000", "10000", "22220", "23422", "23444"],
+      solution: [2, 0, 3, 1, 4],
+    },
+    {
+      n: 5,
+      seed: 2225186417,
+      rows: ["11102", "14202", "14222", "44223", "44443"],
+      solution: [3, 0, 2, 4, 1],
+    },
+    {
+      n: 5,
+      seed: 2204830232,
+      rows: ["11100", "11133", "11223", "14433", "44433"],
+      solution: [3, 0, 2, 4, 1],
+      tutorial: {
+        kind: "line-key",
+        region: 0,
+        axis: "row",
+        line: 0,
+        cells: [[0, 3], [0, 4]],
+      },
+    },
+    {
+      n: 6,
+      seed: 4173968985,
+      rows: ["000011", "000111", "002211", "333241", "533242", "522222"],
+      solution: [2, 5, 3, 1, 4, 0],
+    },
+    {
+      n: 6,
+      seed: 2295420110,
+      rows: ["000001", "400001", "422333", "443335", "444355", "443355"],
+      solution: [2, 5, 1, 3, 0, 4],
+      tutorial: {
+        kind: "two-cell",
+        region: 1,
+        cells: [[0, 5], [1, 5]],
+      },
+    },
+    {
+      n: 6,
+      seed: 821455386,
+      rows: ["000033", "021113", "022113", "223333", "244335", "333335"],
+      solution: [0, 3, 1, 4, 2, 5],
+    },
+    {
+      n: 7,
+      seed: 4149115724,
+      rows: ["3330001", "3330401", "3324444", "3324445", "6644445", "6664555", "6664444"],
+      solution: [4, 6, 2, 0, 3, 5, 1],
+      tutorial: {
+        kind: "two-line",
+        axis: "col",
+        lines: [0, 1],
+        regions: [3, 6],
+      },
+    },
+    {
+      n: 8,
+      seed: 107481215,
+      rows: ["11112200", "11111233", "11111263", "11116663", "41116666", "41566666", "44566666", "77556666"],
+      solution: [6, 3, 5, 7, 0, 2, 4, 1],
+      pattern: "spiral",
+      tutorial: {
+        kind: "graduation",
+        pattern: "spiral",
+      },
+    },
+  ];
+
+  function parseGuideRegions(spec) {
+    return spec.rows.map(function (row) {
+      return row.split("").map(function (ch) {
+        return Number(ch);
+      });
+    });
+  }
+
+  function getGuidePuzzle(level) {
+    const spec = GUIDE_LEVELS[level - 1];
+    if (!spec) return null;
+    const n = spec.n;
+    const cfg = DIFFICULTIES.easy;
+    const regions = parseGuideRegions(spec);
+    const solution = spec.solution.slice();
+    const groups = regionCells(regions, n);
+    const sizes = groups.map(function (cells) {
+      return cells.length;
+    });
+    const keys = detectKeys(regions, n, sizes);
+    const solve = countSolutions(regions, n, { limit: 2, maxNodes: 60000 });
+    const metrics = computeMetrics(regions, n, sizes, "easy");
+    return {
+      version: 1,
+      difficulty: "easy",
+      difficultyLabel: cfg.label,
+      level: level,
+      n: n,
+      regions: cloneMatrix(regions),
+      solution: solution,
+      sizes: sizes,
+      keys: keys,
+      solutionCount: solve.count,
+      solveNodes: solve.nodes,
+      metrics: metrics,
+      seed: spec.seed,
+      pattern: spec.pattern || null,
+      tutorial: spec.tutorial ? JSON.parse(JSON.stringify(spec.tutorial)) : null,
+      meta: {
+        hearts: cfg.hearts,
+        seconds: cfg.seconds,
+        hints: cfg.hints,
+        finds: cfg.finds,
+        autos: cfg.autos,
+        keyCount: keys.length,
+        pattern: spec.pattern || null,
+        guide: true,
+      },
+    };
+  }
+
   function generatePuzzle(options) {
     const opts = options || {};
     const difficulty = DIFFICULTIES[opts.difficulty] ? opts.difficulty : "easy";
     const level = Math.max(1, opts.level === undefined ? 1 : opts.level | 0);
+    if (difficulty === "easy" && level <= GUIDE_SIZES.length) {
+      return getGuidePuzzle(level);
+    }
     const n = nForLevel(difficulty, level);
     const baseSeed = hashString(
       "animal-sudoku-v2:" + difficulty + ":" + level + ":" + (opts.salt || 0)
     );
-    const maxAttempts = opts.maxAttempts || (difficulty === "hard" ? 8000 : 5000);
     const start = Date.now();
 
+    let requestedPattern = null;
+    if (opts.pattern === "center" || opts.pattern === "spiral") {
+      requestedPattern = opts.pattern;
+    } else if (opts.pattern === false || opts.pattern === "none") {
+      requestedPattern = null;
+    } else {
+      requestedPattern = patternStyleForLevel(difficulty, level, n);
+    }
+
+    if (requestedPattern) {
+      const patternBase = hashString(
+        "animal-sudoku-pattern-v1:" +
+          difficulty +
+          ":" +
+          level +
+          ":" +
+          (opts.salt || 0)
+      );
+      const patternAttempts = opts.patternAttempts || 4000;
+      for (let attempt = 0; attempt < patternAttempts; attempt += 1) {
+        const attemptSeed =
+          (patternBase + Math.imul(attempt + 1, 0x9e3779b1)) >>> 0;
+        const puzzle = tryGenerateSymmetricAttempt(
+          difficulty,
+          level,
+          n,
+          attemptSeed
+        );
+        if (puzzle) {
+          puzzle.pattern = requestedPattern;
+          puzzle.meta.pattern = requestedPattern;
+          puzzle.meta.attempt = attempt;
+          puzzle.meta.generationMs = Date.now() - start;
+          return puzzle;
+        }
+      }
+    }
+
+    const maxAttempts = opts.maxAttempts || (difficulty === "hard" ? 8000 : 5000);
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const attemptSeed = (baseSeed + Math.imul(attempt + 1, 0x9e3779b1)) >>> 0;
       const puzzle = tryGenerateAttempt(difficulty, level, n, attemptSeed);
@@ -1221,6 +1808,11 @@
     REGION_PATTERNS: REGION_PATTERNS,
     DIRECTIONS: DIRECTIONS,
     LEVELS_PER_SIZE_BLOCK: LEVELS_PER_SIZE_BLOCK,
+    GUIDE_SIZES: GUIDE_SIZES,
+    GUIDE_LEVELS: GUIDE_LEVELS,
+    getGuidePuzzle: getGuidePuzzle,
+    patternStyleForLevel: patternStyleForLevel,
+    symmetricPatternStyle: symmetricPatternStyle,
     hashString: hashString,
     createRng: createRng,
     randomInt: randomInt,
@@ -1247,6 +1839,11 @@
       rebalanceRegions: rebalanceRegions,
       tryGenerateAttempt: tryGenerateAttempt,
       guardCountFor: guardCountFor,
+      randomSymmetricSolution: randomSymmetricSolution,
+      buildSymmetricBase: buildSymmetricBase,
+      tryGenerateSymmetricAttempt: tryGenerateSymmetricAttempt,
+      patternStyleForLevel: patternStyleForLevel,
+      symmetricGuardPairCount: symmetricGuardPairCount,
     },
   };
 });

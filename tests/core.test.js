@@ -5,15 +5,26 @@ const core = require("../js/core.js");
 
 const CASES = [
   ["easy", 1],
+  ["easy", 5],
   ["easy", 10],
+  ["easy", 15],
   ["easy", 19],
+  ["easy", 26],
   ["medium", 1],
   ["medium", 10],
+  ["medium", 24],
+  ["medium", 29],
   ["hard", 1],
+  ["hard", 4],
   ["hard", 10],
   ["hard", 19],
+  ["hard", 37],
   ["hard", 195],
 ];
+
+function isGuideLevel(difficulty, level) {
+  return difficulty === "easy" && level <= core.GUIDE_SIZES.length;
+}
 
 function isExactWholeLine(regions, n, cells) {
   if (cells.length !== n) return false;
@@ -75,12 +86,22 @@ function verifyPuzzle(puzzle, difficulty, level) {
   assert.ok(puzzle.keys.length >= cfg.keyRange[0]);
   assert.ok(puzzle.keys.length <= cfg.keyRange[1]);
   assert.ok(puzzle.metrics.initialKnown >= 1, "至少有一个初始可推格");
-  assert.ok(n >= cfg.sizes[0] && n <= cfg.sizes[cfg.sizes.length - 1]);
+  if (isGuideLevel(difficulty, level)) {
+    assert.equal(n, core.GUIDE_SIZES[level - 1], "引导关卡的尺寸应按固定引导表");
+  } else {
+    assert.ok(n >= cfg.sizes[0] && n <= cfg.sizes[cfg.sizes.length - 1]);
+  }
 }
 
 function testSizeMapping() {
-  assert.equal(core.nForLevel("easy", 1), 6);
-  assert.equal(core.nForLevel("easy", 10), 7);
+  assert.deepEqual(
+    Array.from({ length: 10 }, function (_, index) {
+      return core.nForLevel("easy", index + 1);
+    }),
+    core.GUIDE_SIZES,
+    "简单前10关应使用固定引导尺寸"
+  );
+  assert.equal(core.nForLevel("easy", 11), 7);
   assert.equal(core.nForLevel("easy", 19), 8);
   assert.equal(core.nForLevel("medium", 1), 9);
   assert.equal(core.nForLevel("medium", 10), 10);
@@ -88,7 +109,7 @@ function testSizeMapping() {
   assert.equal(core.nForLevel("hard", 10), 12);
   assert.equal(core.nForLevel("hard", 19), 13);
   assert.equal(core.nForLevel("hard", 195), 11, "参考关卡第 195 关应为 11×11");
-  console.log("PASS 尺寸与关卡映射（含第 195 关 11×11）");
+  console.log("PASS 尺寸与关卡映射（含简单前10关引导与第 195 关 11×11）");
 }
 
 function testSolvers() {
@@ -167,12 +188,118 @@ function testDeterminism() {
   console.log("PASS 相同难度与关卡号的生成结果可复现");
 }
 
+function regionIdsInLines(puzzle, tutorial) {
+  const ids = new Set();
+  for (let i = 0; i < puzzle.n; i += 1) {
+    const cells =
+      tutorial.axis === "row"
+        ? [[tutorial.lines[0], i], [tutorial.lines[1], i]]
+        : [[i, tutorial.lines[0]], [i, tutorial.lines[1]]];
+    cells.forEach(function (cell) {
+      ids.add(puzzle.regions[cell[0]][cell[1]]);
+    });
+  }
+  return Array.from(ids).sort(function (a, b) {
+    return a - b;
+  });
+}
+
+function testGuideLevels() {
+  assert.equal(core.GUIDE_LEVELS.length, 10);
+  assert.equal(core.GUIDE_LEVELS.length, core.GUIDE_SIZES.length);
+  for (let level = 1; level <= core.GUIDE_LEVELS.length; level += 1) {
+    const puzzle = core.getGuidePuzzle(level);
+    assert.ok(puzzle, "引导关卡应存在");
+    verifyPuzzle(puzzle, "easy", level);
+    assert.equal(puzzle.n, core.GUIDE_SIZES[level - 1]);
+    assert.equal(puzzle.meta.guide, true);
+
+    if ([5, 7, 9, 10].indexOf(level) === -1) {
+      assert.equal(puzzle.tutorial, null);
+    }
+    if (level === 5) {
+      const tutorial = puzzle.tutorial;
+      assert.equal(tutorial.kind, "line-key");
+      const groups = core.regionCells(puzzle.regions, puzzle.n);
+      const cells = groups[tutorial.region];
+      assert.ok(cells.length >= 2 && cells.length <= 3);
+      const axisIndexes = new Set(
+        cells.map(function (cell) {
+          return tutorial.axis === "row" ? cell[0] : cell[1];
+        })
+      );
+      assert.equal(axisIndexes.size, 1, "第 5 关的钥匙色应完全位于同一行或同一列");
+    }
+    if (level === 7) {
+      assert.equal(puzzle.tutorial.kind, "two-cell");
+      assert.equal(puzzle.tutorial.cells.length, 2);
+      puzzle.tutorial.cells.forEach(function (cell) {
+        assert.equal(puzzle.regions[cell[0]][cell[1]], puzzle.tutorial.region);
+      });
+    }
+    if (level === 9) {
+      assert.equal(puzzle.tutorial.kind, "two-line");
+      assert.deepEqual(regionIdsInLines(puzzle, puzzle.tutorial), puzzle.tutorial.regions.slice().sort());
+    }
+    if (level === 10) {
+      assert.equal(puzzle.pattern, "spiral");
+      assert.equal(puzzle.tutorial.kind, "graduation");
+      assert.equal(puzzle.meta.pattern, "spiral");
+      verifySymmetricPattern(puzzle, "spiral");
+    }
+  }
+  console.log("PASS 简单第1-10关固定引导关卡、教学特征与第10关螺旋图案");
+}
+
+function firstScheduledPatternLevel(style) {
+  for (let level = core.GUIDE_SIZES.length + 1; level <= 100; level += 1) {
+    const n = core.nForLevel("easy", level);
+    if (core.patternStyleForLevel("easy", level, n) === style) return { level: level, n: n };
+  }
+  return null;
+}
+
+function verifySymmetricPattern(puzzle, style) {
+  assert.equal(puzzle.pattern, style);
+  assert.equal(puzzle.meta.pattern, style);
+  assert.equal(puzzle.keys.length, 2);
+  assert.ok(puzzle.metrics.initialKnown >= 1);
+  assert.ok(
+    puzzle.metrics.initialKnown < puzzle.n * puzzle.n,
+    "图案关不应是完全由初始逻辑自动填满的答案板"
+  );
+  for (let r = 0; r < puzzle.n; r += 1) {
+    assert.equal(puzzle.solution[puzzle.n - 1 - r], puzzle.n - 1 - puzzle.solution[r]);
+    for (let c = 0; c < puzzle.n; c += 1) {
+      assert.equal(
+        puzzle.regions[r][c],
+        puzzle.n - 1 - puzzle.regions[puzzle.n - 1 - r][puzzle.n - 1 - c],
+        "颜色区域应 180° 中心对称"
+      );
+    }
+  }
+}
+
+function testPatternLevels() {
+  ["center", "spiral"].forEach(function (style) {
+    const target = firstScheduledPatternLevel(style);
+    assert.ok(target, "随机关卡调度中应出现 " + style + " 图案");
+    const puzzle = core.generatePuzzle({ difficulty: "easy", level: target.level });
+    verifyPuzzle(puzzle, "easy", target.level);
+    verifySymmetricPattern(puzzle, style);
+  });
+  assert.equal(core.patternStyleForLevel("hard", 195, 11), null);
+  console.log("PASS 随机关卡中的中心对称与螺旋图案、2 把钥匙和唯一解");
+}
+
 function main() {
   testSizeMapping();
   testSolvers();
   testPlayerConflictHelpers();
   testPropagation();
   testDeterminism();
+  testGuideLevels();
+  testPatternLevels();
 
   CASES.forEach(function (entry) {
     const difficulty = entry[0];

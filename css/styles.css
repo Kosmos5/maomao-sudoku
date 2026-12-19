@@ -452,6 +452,42 @@ html[data-theme="dark"] .difficulty-pill[data-difficulty="hard"] {
   color: #ff9199;
 }
 
+.pattern-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 9px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px dashed var(--card-outline);
+  box-shadow: var(--shadow-xs);
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.pattern-pill[hidden] {
+  display: none;
+}
+
+.pattern-pill[data-pattern="center"] {
+  color: #3d7f9f;
+}
+
+.pattern-pill[data-pattern="spiral"] {
+  color: #8257b8;
+}
+
+html[data-theme="dark"] .pattern-pill[data-pattern="center"] {
+  color: #8bd0e8;
+}
+
+html[data-theme="dark"] .pattern-pill[data-pattern="spiral"] {
+  color: #c9a5f3;
+}
+
 .hearts {
   display: flex;
   align-items: center;
@@ -1724,6 +1760,69 @@ html[data-theme="dark"] .help-callout {
 
 .help-callout strong {
   font-weight: 900;
+}
+
+/* 新手引导与策略卡片里的示意棋盘 */
+.guide-diagram {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 4px;
+}
+
+.guide-board {
+  display: grid;
+  grid-template-columns: repeat(var(--guide-n, 4), minmax(0, 1fr));
+  gap: 4px;
+  width: min(100%, 286px);
+  padding: 8px;
+  border-radius: 18px;
+  background: var(--surface-2);
+  box-shadow:
+    inset 0 1px 4px rgba(var(--shadow-rgb), 0.08),
+    var(--shadow-sm);
+}
+
+.guide-cell {
+  position: relative;
+  aspect-ratio: 1;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.guide-cell.is-highlight {
+  z-index: 2;
+  box-shadow:
+    0 0 0 3px rgba(255, 255, 255, 0.96),
+    0 0 0 6px rgba(255, 204, 86, 0.5),
+    0 4px 10px rgba(var(--shadow-rgb), 0.16);
+}
+
+.guide-cat {
+  font-family: var(--font-emoji);
+  font-size: var(--guide-cat, 30px);
+  line-height: 1;
+}
+
+.guide-x {
+  color: rgba(255, 255, 255, 0.96);
+  font-size: var(--guide-x, 30px);
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.34);
+}
+
+.guide-no {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 10px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 /* ==========================================================================

@@ -111,9 +111,11 @@
         colorblind: false,
       },
       progress: { easy: {}, medium: {}, hard: {} },
-      // 新访客从第 1 关开始；之后以本地缓存中的 current 为准。
-      current: { difficulty: "hard", level: 1 },
+      // 新访客默认进入简单第 1 关，先走新手引导；之后以本地缓存中的 current 为准。
+      current: { difficulty: "easy", level: 1 },
       seenTip: false,
+      seenGuide: false,
+      guideTipsSeen: {},
     };
   }
 
@@ -174,6 +176,20 @@
     }
 
     defaults.seenTip = parsed.seenTip === true;
+    defaults.seenGuide = parsed.seenGuide === true;
+    if (parsed.guideTipsSeen && typeof parsed.guideTipsSeen === "object") {
+      Object.keys(parsed.guideTipsSeen).forEach(function (levelKey) {
+        const level = Number(levelKey);
+        if (
+          Number.isInteger(level) &&
+          level >= 1 &&
+          level <= MAX_LEVEL &&
+          parsed.guideTipsSeen[levelKey] === true
+        ) {
+          defaults.guideTipsSeen[String(level)] = true;
+        }
+      });
+    }
     return defaults;
   }
 
@@ -203,6 +219,7 @@
       btnLevels: "btn-levels",
       levelText: "level-text",
       btnDifficulty: "btn-difficulty",
+      patternPill: "pattern-pill",
       progressTrack: "progress-track",
       progressFill: "progress-fill",
       placedCount: "placed-count",
@@ -584,6 +601,23 @@
       "aria-label",
       "难度：" + cfg.label + "，棋盘 " + n + "×" + n + "，点击切换"
     );
+    if (els.patternPill) {
+      const pattern = state.puzzle && state.puzzle.meta && state.puzzle.meta.pattern;
+      if (pattern === "center" || pattern === "spiral") {
+        els.patternPill.hidden = false;
+        els.patternPill.dataset.pattern = pattern;
+        els.patternPill.textContent = pattern === "spiral" ? "螺旋" : "中心对称";
+        els.patternPill.setAttribute(
+          "aria-label",
+          "本关区域图案：" + (pattern === "spiral" ? "螺旋" : "中心对称")
+        );
+      } else {
+        els.patternPill.hidden = true;
+        els.patternPill.dataset.pattern = "";
+        els.patternPill.textContent = "";
+        els.patternPill.setAttribute("aria-label", "");
+      }
+    }
     document.title = "第 " + state.level + " 关 · " + cfg.label + " · 猫猫数独";
   }
 
@@ -1463,7 +1497,10 @@
     els.modalContent.onchange = null;
     const dismissible = opts.dismissible !== false;
     els.modalClose.hidden = !dismissible;
-    state.currentModal = { dismissible: dismissible };
+    state.currentModal = {
+      dismissible: dismissible,
+      onClose: typeof opts.onClose === "function" ? opts.onClose : null,
+    };
     els.modalPanel.scrollTop = 0;
     if (!wasOpen) {
       els.modalPanel.focus({ preventScroll: true });
@@ -1479,6 +1516,7 @@
   function closeModal(options) {
     const opts = options || {};
     if (els.modalRoot.hidden) return;
+    const closingModal = state.currentModal;
     const lastFocused = state.lastFocusedElement;
     els.modalRoot.hidden = true;
     els.modalContent.innerHTML = "";
@@ -1501,6 +1539,13 @@
     }
     updateTools();
     updateBoardSizing();
+    if (
+      !opts.skipOnClose &&
+      closingModal &&
+      typeof closingModal.onClose === "function"
+    ) {
+      closingModal.onClose();
+    }
   }
 
   function focusModalTarget(selector) {
@@ -1746,12 +1791,21 @@
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
       "</div>" +
       "</section>" +
+      '<section class="modal-section">' +
+      '<div class="modal-section-title">三个常用推理技巧</div>' +
+      '<div class="help-tools">' +
+      helpTool("search", "看同一行/列", "某个颜色的全部格子都在同一行或同一列时，这一行/列的其他格子可以先排除。") +
+      helpTool("bulb", "看两个候选", "只剩两个候选格的颜色，这两格周围八格都不能放别的动物；结合其他颜色还能继续反推。") +
+      helpTool("wand", "看两行/两列", "两行或两列里只出现两种颜色时，这两色的动物都被锁在这两行或两列里，外面的同色格可以先排除。") +
+      "</div>" +
+      "</section>" +
       '<div class="help-callout">' +
       icon("paw", "icon--solid") +
       '<p><strong>操作方式：</strong>单击空白格标 ×，再单击 × 取消；双击空白格或 × 尝试放动物；单击动物可以清除。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物；键盘上快速按两次 Enter 或空格键等同于双击。<br>放对动物后，会自动把所在行、列以及周围八格的其他格子标成 ×；放错动物会消耗 1 颗爱心。爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
       "</div>" +
       '<div class="modal-note">每关只有唯一解。首次生成会用求解器反复验证；棋盘上的颜色区域、钥匙布局和初始可推格都来自同一套生成规则。</div>' +
       '<div class="modal-actions">' +
+      '<button class="btn btn--secondary" type="button" data-action="replay-guide">重看新手引导</button>' +
       '<button class="btn btn--primary" type="button" data-action="close-help">知道啦，开始寻找</button>' +
       "</div>";
     showModal({
@@ -1759,8 +1813,16 @@
       dismissible: true,
       onMount: function (content) {
         content.onclick = function (event) {
-          const button = event.target.closest('[data-action="close-help"]');
-          if (button) closeModal();
+          const closeButton = event.target.closest('[data-action="close-help"]');
+          if (closeButton) {
+            closeModal();
+            return;
+          }
+          const replayButton = event.target.closest('[data-action="replay-guide"]');
+          if (replayButton) {
+            closeModal({ restoreFocus: false, skipOnClose: true });
+            showGuideIntro(0);
+          }
         };
       },
     });
@@ -1779,6 +1841,381 @@
       "</p>" +
       "</div>"
     );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 新手引导与关卡策略提示
+  // ---------------------------------------------------------------------------
+
+  function guideKey(r, c) {
+    return r + "," + c;
+  }
+
+  function guideSet(cells) {
+    const set = new Set();
+    if (!cells) return set;
+    for (let i = 0; i < cells.length; i += 1) {
+      set.add(guideKey(cells[i][0], cells[i][1]));
+    }
+    return set;
+  }
+
+  function guideBoardHtml(options) {
+    const opts = options || {};
+    const n = opts.n;
+    const regions = opts.regions;
+    const cat = opts.cat || null;
+    const highlight = opts.highlight || new Set();
+    const marked = opts.marked || new Set();
+    const showNumbers = !!(state.settings && state.settings.colorblind);
+    const animalEmoji = (state.currentAnimal && state.currentAnimal.emoji) || "🐱";
+    const catFont = Math.max(18, Math.min(34, Math.round(200 / n)));
+    const xFont = Math.max(18, Math.min(40, Math.round(220 / n)));
+    let html =
+      '<div class="guide-diagram" role="img" aria-label="' +
+      (opts.label || "规则示意棋盘") +
+      '"><div class="guide-board" style="--guide-n:' +
+      n +
+      ";--guide-cat:" +
+      catFont +
+      "px;--guide-x:" +
+      xFont +
+      'px">';
+    for (let r = 0; r < n; r += 1) {
+      for (let c = 0; c < n; c += 1) {
+        const g = regions[r][c];
+        const key = guideKey(r, c);
+        const isCat = !!(cat && cat[0] === r && cat[1] === c);
+        const isMarked = !isCat && marked.has(key);
+        const classes = ["guide-cell"];
+        if (isCat) classes.push("has-cat");
+        else if (isMarked) classes.push("has-x");
+        if (highlight.has(key)) classes.push("is-highlight");
+        let content = "";
+        if (isCat) {
+          content = '<span class="guide-cat" aria-hidden="true">' + animalEmoji + "</span>";
+        } else if (isMarked) {
+          content = '<span class="guide-x" aria-hidden="true">×</span>';
+        }
+        if (showNumbers) {
+          content += '<span class="guide-no" aria-hidden="true">' + (g + 1) + "</span>";
+        }
+        html +=
+          '<span class="' +
+          classes.join(" ") +
+          '" style="background:' +
+          Core.REGION_COLORS[g % Core.REGION_COLORS.length] +
+          '">' +
+          content +
+          "</span>";
+      }
+    }
+    html += "</div></div>";
+    return html;
+  }
+
+  function guideIntroSteps() {
+    const regions = [
+      [0, 0, 1, 1],
+      [0, 0, 1, 1],
+      [2, 2, 3, 3],
+      [2, 2, 3, 3],
+    ];
+    const cat = [0, 1];
+    const regionCells = [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+      [1, 1],
+    ];
+    const neighborX = [
+      [0, 0],
+      [0, 2],
+      [1, 0],
+      [1, 1],
+      [1, 2],
+    ];
+    const lineX = [
+      [0, 0],
+      [0, 2],
+      [0, 3],
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ];
+    return [
+      {
+        title: "先放下一只动物",
+        lead:
+          "进入棋盘后，双击格子放下一只动物。单击空白格会标 ×，再单击 × 会取消；双击 × 格也能放动物。按住滑动可以连续标 ×。",
+        board: guideBoardHtml({
+          n: 4,
+          regions: regions,
+          highlight: guideSet([[0, 1]]),
+          label: "操作示意：双击高亮的格子",
+        }),
+      },
+      {
+        title: "规则 1：一种颜色，一只动物",
+        lead:
+          "相同颜色的格子属于同一个区域。每个区域里只能有一只动物，区域里的其他格子不能放。",
+        board: guideBoardHtml({
+          n: 4,
+          regions: regions,
+          cat: cat,
+          highlight: guideSet(regionCells),
+          label: "规则一：同色区域只能有一只动物",
+        }),
+      },
+      {
+        title: "规则 2：动物不能相邻",
+        lead:
+          "上下左右和四个斜角都不能有另一只动物。放对之后，同一行、同一列和周围八格会自动标 ×；也可以按住滑动快速标 ×。",
+        board: guideBoardHtml({
+          n: 4,
+          regions: regions,
+          cat: cat,
+          marked: guideSet(neighborX),
+          label: "规则二：周围八格不能放动物",
+        }),
+      },
+      {
+        title: "规则 3：每行每列各一只",
+        lead:
+          "每一行、每一列也都只能有一只动物。把全部动物放完就通关。放错位置会消耗爱心，放对之后会自动排除同行、同列和周围八格。",
+        board: guideBoardHtml({
+          n: 4,
+          regions: regions,
+          cat: cat,
+          marked: guideSet(lineX),
+          label: "规则三：每行每列只能有一只动物",
+        }),
+      },
+    ];
+  }
+
+  function markGuideSeen() {
+    state.store.seenGuide = true;
+    state.store.seenTip = true;
+    saveStore();
+  }
+
+  function showGuideIntro(startIndex) {
+    const steps = guideIntroSteps();
+    const index = clamp(Number(startIndex) | 0, 0, steps.length - 1);
+    const step = steps[index];
+    const isLast = index === steps.length - 1;
+    const html =
+      '<header class="modal-header">' +
+      '<div class="modal-kicker">新手引导 · ' +
+      (index + 1) +
+      " / " +
+      steps.length +
+      "</div>" +
+      '<h2 class="modal-title" id="modal-title">' +
+      step.title +
+      "</h2>" +
+      '<p class="modal-lead">' +
+      step.lead +
+      "</p>" +
+      "</header>" +
+      '<section class="modal-section">' +
+      step.board +
+      "</section>" +
+      '<div class="modal-actions">' +
+      (isLast
+        ? ""
+        : '<button class="btn btn--ghost" type="button" data-action="guide-skip">跳过</button>') +
+      '<button class="btn btn--primary" type="button" data-action="guide-next">' +
+      (isLast ? "开始第 1 关" : "下一步") +
+      "</button>" +
+      "</div>";
+    showModal({
+      html: html,
+      dismissible: true,
+      onClose: markGuideSeen,
+      focusSelector: '[data-action="guide-next"]',
+      onMount: function (content) {
+        content.onclick = function (event) {
+          const nextButton = event.target.closest('[data-action="guide-next"]');
+          if (nextButton) {
+            if (isLast) {
+              closeModal();
+            } else {
+              closeModal({ skipOnClose: true, restoreFocus: false });
+              showGuideIntro(index + 1);
+            }
+            return;
+          }
+          const skipButton = event.target.closest('[data-action="guide-skip"]');
+          if (skipButton) {
+            closeModal();
+          }
+        };
+      },
+    });
+  }
+
+  function guideTipContent(level, tutorial) {
+    const puzzle = state.puzzle;
+    const n = puzzle.n;
+    const regions = puzzle.regions;
+    const highlight = new Set();
+    const marked = new Set();
+    const axisName = tutorial.axis === "row" ? "行" : "列";
+    let title = "";
+    let lead = "";
+    let action = "明白了";
+
+    if (tutorial.kind === "line-key") {
+      tutorial.cells.forEach(function (cell) {
+        highlight.add(guideKey(cell[0], cell[1]));
+      });
+      for (let i = 0; i < n; i += 1) {
+        const key =
+          tutorial.axis === "row" ? guideKey(tutorial.line, i) : guideKey(i, tutorial.line);
+        if (!highlight.has(key)) marked.add(key);
+      }
+      title = "新技巧：颜色全在同一" + axisName;
+      lead =
+        "高亮的格子属于同一种颜色，而且这个颜色的全部格子都在同一" +
+        axisName +
+        "。这一" +
+        axisName +
+        "一定有一只这样的动物，所以这一" +
+        axisName +
+        "其余格子可以先标成 ×。";
+    } else if (tutorial.kind === "two-cell") {
+      tutorial.cells.forEach(function (cell) {
+        highlight.add(guideKey(cell[0], cell[1]));
+      });
+      tutorial.cells.forEach(function (cell) {
+        const neighbors = Core.neighbors8(cell[0], cell[1], n);
+        neighbors.forEach(function (neighbor) {
+          if (regions[neighbor[0]][neighbor[1]] !== tutorial.region) {
+            marked.add(guideKey(neighbor[0], neighbor[1]));
+          }
+        });
+      });
+      title = "新技巧：两个候选，先看周围";
+      lead =
+        "高亮的两格属于同一种颜色，其中必有一只是动物。动物不能相邻，所以这两格周围八格都不能放别的动物；可以先把它们标成 ×。如果某个颜色因此完全没有位置，还能反过来排除这两个候选。";
+    } else if (tutorial.kind === "two-line") {
+      for (let i = 0; i < n; i += 1) {
+        const first =
+          tutorial.axis === "row"
+            ? guideKey(tutorial.lines[0], i)
+            : guideKey(i, tutorial.lines[0]);
+        const second =
+          tutorial.axis === "row"
+            ? guideKey(tutorial.lines[1], i)
+            : guideKey(i, tutorial.lines[1]);
+        highlight.add(first);
+        highlight.add(second);
+      }
+      const regionSet = new Set(tutorial.regions);
+      for (let r = 0; r < n; r += 1) {
+        for (let c = 0; c < n; c += 1) {
+          const inLine =
+            tutorial.axis === "row"
+              ? r === tutorial.lines[0] || r === tutorial.lines[1]
+              : c === tutorial.lines[0] || c === tutorial.lines[1];
+          if (!inLine && regionSet.has(regions[r][c])) {
+            marked.add(guideKey(r, c));
+          }
+        }
+      }
+      title = "新技巧：两" + axisName + "锁住两种颜色";
+      lead =
+        "高亮的两" +
+        axisName +
+        "里只出现了两种颜色。两" +
+        axisName +
+        "各需要一只动物，所以这两种颜色的动物一定都在这两" +
+        axisName +
+        "中；它们在这两" +
+        axisName +
+        "以外的格子就可以先排除。";
+    } else {
+      title = "毕业挑战：螺旋图案";
+      lead =
+        "这一关的 8×8 棋盘是螺旋图案。用上前面学过的三个技巧，独立完成它吧。放对动物后仍然会自动标 ×。";
+      action = "开始挑战";
+    }
+
+    return {
+      title: title,
+      lead: lead,
+      action: action,
+      board: guideBoardHtml({
+        n: n,
+        regions: regions,
+        highlight: highlight,
+        marked: marked,
+        label: "第 " + level + " 关规则示意棋盘",
+      }),
+    };
+  }
+
+  function markGuideTipSeen(level) {
+    if (!state.store.guideTipsSeen) state.store.guideTipsSeen = {};
+    state.store.guideTipsSeen[String(level)] = true;
+    saveStore();
+  }
+
+  function showGuideTip(level, tutorial) {
+    const content = guideTipContent(level, tutorial);
+    const html =
+      '<header class="modal-header">' +
+      '<div class="modal-kicker">引导关卡 · 第 ' +
+      level +
+      " 关</div>" +
+      '<h2 class="modal-title" id="modal-title">' +
+      content.title +
+      "</h2>" +
+      '<p class="modal-lead">' +
+      content.lead +
+      "</p>" +
+      "</header>" +
+      '<section class="modal-section">' +
+      content.board +
+      "</section>" +
+      '<div class="modal-note">示意图里的 × 只用于说明推理，不会改动本关棋盘。</div>' +
+      '<div class="modal-actions">' +
+      '<button class="btn btn--primary" type="button" data-action="close-guide-tip">' +
+      content.action +
+      "</button>" +
+      "</div>";
+    showModal({
+      html: html,
+      dismissible: true,
+      onClose: function () {
+        markGuideTipSeen(level);
+      },
+      focusSelector: '[data-action="close-guide-tip"]',
+      onMount: function (modalContent) {
+        modalContent.onclick = function (event) {
+          if (event.target.closest('[data-action="close-guide-tip"]')) {
+            closeModal();
+          }
+        };
+      },
+    });
+  }
+
+  function maybeShowGuideForLevel(difficulty, level) {
+    if (state.status !== "playing" || state.loading || state.modalOpen) return;
+    if (difficulty === "easy" && level === 1 && !state.store.seenGuide) {
+      showGuideIntro(0);
+      return;
+    }
+    if (
+      state.puzzle &&
+      state.puzzle.tutorial &&
+      !state.store.guideTipsSeen[String(level)]
+    ) {
+      showGuideTip(level, state.puzzle.tutorial);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2229,7 +2666,8 @@
             state.runId === runId &&
             state.status === "playing" &&
             !state.modalOpen &&
-            !state.loading
+            !state.loading &&
+            !state.store.seenTip
           ) {
             showToast("单击标 × / 取消 ×，双击放动物；按住滑动连续标 ×", 3800);
             state.store.seenTip = true;
@@ -2289,6 +2727,7 @@
     if (token !== state.loadingToken) return;
     applyPuzzle(puzzle);
     if (state.modalOpen) closeModal({ restoreFocus: false });
+    maybeShowGuideForLevel(safeDifficulty, safeLevel);
   }
 
   // ---------------------------------------------------------------------------
