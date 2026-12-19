@@ -1605,7 +1605,7 @@
     const kicker = isAnimalSource ? "ANIMAL FRIEND" : "PREFERENCES";
     const lead = isAnimalSource
       ? "每一位动物朋友都只是棋盘上的外观，玩法完全相同。"
-      : "把游戏调整成你喜欢的样子。所有设置只会保存在这台设备上。";
+      : "把游戏调整成你喜欢的样子。所有设置和通关进度只会保存在这台设备上。";
 
     const animalButtons = ANIMALS.map(function (animal) {
       const selected = state.currentAnimal && state.currentAnimal.id === animal.id;
@@ -1655,6 +1655,19 @@
         state.settings.colorblind
       );
 
+    const dataSection = isAnimalSource
+      ? ""
+      : '<section class="modal-section settings-data">' +
+        '<div class="modal-section-title">数据</div>' +
+        '<div class="data-reset">' +
+        '<div class="data-reset__text">' +
+        '<div class="data-reset__title">清除本机游戏数据</div>' +
+        '<div class="data-reset__desc">删除通关进度、当前关卡、设置和引导记录，且无法恢复。清除后会回到简单第 1 关。</div>' +
+        "</div>" +
+        '<button class="btn btn--danger" type="button" data-action="clear-data">清除数据</button>' +
+        "</div>" +
+        "</section>";
+
     const html =
       '<header class="modal-header">' +
       '<div class="modal-kicker">' +
@@ -1682,7 +1695,8 @@
       '<div class="pref-list">' +
       prefRows +
       "</div>" +
-      "</section>";
+      "</section>" +
+      dataSection;
 
     showModal({
       html: html,
@@ -1714,6 +1728,11 @@
 
   function mountPreferences(content) {
     content.onclick = function (event) {
+      const clearButton = event.target.closest('[data-action="clear-data"]');
+      if (clearButton) {
+        openClearDataConfirm();
+        return;
+      }
       const option = event.target.closest(".animal-option");
       if (!option) return;
       const id = option.dataset.animalId;
@@ -1750,6 +1769,56 @@
         playSound("tool");
       }
     };
+  }
+
+  function openClearDataConfirm() {
+    const html =
+      '<header class="modal-header">' +
+      '<div class="modal-kicker">RESET DATA</div>' +
+      '<h2 class="modal-title" id="modal-title">清除本机游戏数据？</h2>' +
+      '<p class="modal-lead">清除后无法恢复，并且会回到简单第 1 关，重新显示新手引导。</p>' +
+      "</header>" +
+      '<section class="modal-section">' +
+      '<div class="modal-note">将清除：通关记录与最佳星级、当前关卡与难度、动物与偏好设置、新手引导与策略提示的观看记录。</div>' +
+      "</section>" +
+      '<div class="modal-actions">' +
+      '<button class="btn btn--secondary" type="button" data-action="cancel-clear-data">取消</button>' +
+      '<button class="btn btn--danger" type="button" data-action="confirm-clear-data">确认清除</button>' +
+      "</div>";
+    showModal({
+      html: html,
+      dismissible: true,
+      onClose: function () {
+        openPreferences("settings");
+      },
+      focusSelector: '[data-action="cancel-clear-data"]',
+      onMount: function (content) {
+        content.onclick = function (event) {
+          if (event.target.closest('[data-action="confirm-clear-data"]')) {
+            clearAllGameData();
+            return;
+          }
+          if (event.target.closest('[data-action="cancel-clear-data"]')) {
+            closeModal();
+          }
+        };
+      },
+    });
+  }
+
+  function clearAllGameData() {
+    try {
+      window.localStorage.removeItem(STORAGE_KEY);
+    } catch (error) {
+      // 存储被浏览器禁用时，重新加载后读不到旧存档，等价于回到默认状态。
+    }
+    const baseUrl = window.location.href.split(/[?#]/)[0];
+    if (baseUrl !== window.location.href) {
+      // 清掉 URL 里的难度/关卡参数，确保回到新的默认入口。
+      window.location.href = baseUrl;
+    } else {
+      window.location.reload();
+    }
   }
 
   // ---------------------------------------------------------------------------
