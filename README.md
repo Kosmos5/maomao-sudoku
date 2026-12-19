@@ -104,6 +104,8 @@ python -m http.server 8080
 - 进度、设置、动物皮肤都保存在当前浏览器的 `localStorage` 中，换设备不会同步。
 - 设置底部有「清除数据」：确认后会删除本机保存的通关记录、当前关卡、动物与偏好设置、新手引导和策略提示记录，并回到简单第 1 关。它只删除猫猫数独自己的存储键，不会影响同一域名下其他项目的数据。
 
+![设置底部的清除数据入口](docs/settings-clear.png)
+
 ## 关卡数量与尺寸
 
 - 每个难度 600 关，共 1800 关；同一难度与关卡号始终生成同一道题。
@@ -207,7 +209,8 @@ python -m http.server 8080
 ├─ docs/
 │  ├─ preview.png
 │  ├─ guide-preview.png
-│  └─ guide-l7.png
+│  ├─ guide-l7.png
+│  └─ settings-clear.png
 └─ tests/
    ├─ core.test.js   # 规则与生成冒烟测试
    └─ stress.js      # 可选的性能压力测试
