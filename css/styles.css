@@ -1051,22 +1051,6 @@ html[data-theme="dark"] .tool-icon-wrap {
   border-radius: 17px;
 }
 
-.tool-auto .tool-icon-wrap {
-  width: clamp(56px, 16.4vw, 66px);
-  height: clamp(56px, 16.4vw, 66px);
-  color: #74420f;
-  background: linear-gradient(145deg, #ffe174 0%, #f5bd3f 58%, #eca528 100%);
-  border-color: rgba(143, 86, 16, 0.16);
-  box-shadow:
-    0 1px 0 rgba(255, 255, 255, 0.55) inset,
-    0 9px 18px rgba(203, 137, 23, 0.3);
-}
-
-.tool-auto .tool-icon-wrap .icon {
-  width: 31px;
-  height: 31px;
-}
-
 .tool:not(:disabled):hover .tool-icon-wrap {
   transform: translateY(-2px);
   box-shadow:

@@ -53,6 +53,9 @@ function verifyPuzzle(puzzle, difficulty, level) {
   assert.equal(puzzle.level, level);
   assert.equal(puzzle.solution.length, n);
   assert.equal(puzzle.solutionCount, 1);
+  assert.equal(puzzle.meta.hints, 1, "每关提示次数应为 1");
+  assert.equal(puzzle.meta.finds, 3, "每关查找次数应为 3");
+  assert.equal(Object.prototype.hasOwnProperty.call(puzzle.meta, "autos"), false, "自动排除已移除");
 
   const groups = core.regionCells(puzzle.regions, n);
   assert.equal(groups.length, n);
@@ -109,7 +112,11 @@ function testSizeMapping() {
   assert.equal(core.nForLevel("hard", 10), 12);
   assert.equal(core.nForLevel("hard", 19), 13);
   assert.equal(core.nForLevel("hard", 195), 11, "参考关卡第 195 关应为 11×11");
-  console.log("PASS 尺寸与关卡映射（含简单前10关引导与第 195 关 11×11）");
+  ["easy", "medium", "hard"].forEach(function (difficulty) {
+    assert.equal(core.DIFFICULTIES[difficulty].hints, 1, difficulty + " 难度提示次数应为 1");
+  });
+  assert.equal(core.getGuidePuzzle(1).meta.hints, 1, "引导关提示次数应为 1");
+  console.log("PASS 尺寸与关卡映射（含简单前10关引导、第 195 关 11×11 与提示次数）");
 }
 
 function testSolvers() {

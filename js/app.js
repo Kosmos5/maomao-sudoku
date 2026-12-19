@@ -56,7 +56,6 @@
     maxHearts: 0,
     hintsLeft: 0,
     findsLeft: 0,
-    autosLeft: 0,
     totalSeconds: 0,
     secondsLeft: 0,
     lastTick: 0,
@@ -64,7 +63,6 @@
     mistakes: 0,
     hintsUsed: 0,
     findsUsed: 0,
-    autosUsed: 0,
     modalOpen: false,
     currentModal: null,
     lastFocusedElement: null,
@@ -103,10 +101,10 @@
 
   function createDefaultStore() {
     return {
-      version: 1,
+      version: 2,
       settings: {
         animal: "cat",
-        randomAnimal: false,
+        randomAnimal: true,
         sound: true,
         theme: "light",
         colorblind: false,
@@ -145,6 +143,11 @@
       });
       if (settings.theme === "dark" || settings.theme === "light") {
         defaults.settings.theme = settings.theme;
+      }
+      // 旧版本默认关闭随机动物；升级到 v2 时把这项默认值改为开启。
+      // 之后玩家手动关闭会以 version 2 保存，不再被迁移覆盖。
+      if (!parsed.version || Number(parsed.version) < 2) {
+        defaults.settings.randomAnimal = true;
       }
     }
 
@@ -232,11 +235,9 @@
       btnUndo: "btn-undo",
       btnFind: "btn-find",
       btnHint: "btn-hint",
-      btnAuto: "btn-auto",
       btnColorblind: "btn-colorblind",
       badgeFind: "badge-find",
       badgeHint: "badge-hint",
-      badgeAuto: "badge-auto",
       loadingVeil: "loading-veil",
       loadingAnimal: "loading-animal",
       loadingTitle: "loading-title",
@@ -709,11 +710,9 @@
     els.btnUndo.disabled = !(active && state.history.length > 0);
     els.btnFind.disabled = !(active && state.findsLeft > 0);
     els.btnHint.disabled = !(active && state.hintsLeft > 0);
-    els.btnAuto.disabled = !(active && state.autosLeft > 0);
     els.btnColorblind.disabled = !active;
     setBadge(els.badgeFind, state.findsLeft);
     setBadge(els.badgeHint, state.hintsLeft);
-    setBadge(els.badgeAuto, state.autosLeft);
     els.btnUndo.title = "撤回上一步（Ctrl+Z）";
     els.btnFind.title = active
       ? "查找一步能推断的打叉格（剩余 " + state.findsLeft + " 次）"
@@ -721,9 +720,6 @@
     els.btnHint.title = active
       ? "提示一只正确动物的位置和判断（剩余 " + state.hintsLeft + " 次）"
       : "提示一只正确动物的位置和判断";
-    els.btnAuto.title = active
-      ? "自动排除可以确定的空格（剩余 " + state.autosLeft + " 次）"
-      : "自动排除可以确定的空格";
   }
 
   // ---------------------------------------------------------------------------
@@ -1260,7 +1256,7 @@
   function computeStars() {
     let stars = 3;
     if (state.mistakes > 0) stars -= 1;
-    if (state.hintsUsed + state.findsUsed + state.autosUsed > 0) stars -= 1;
+    if (state.hintsUsed + state.findsUsed > 0) stars -= 1;
     return Math.max(1, stars);
   }
 
@@ -1513,7 +1509,7 @@
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
     cancelPendingClick();
     if (state.hintsLeft <= 0) {
-      showToast("提示次数用完了，试试查找或自动排除");
+      showToast("提示次数用完了，可以试试查找");
       return;
     }
     const available = [];
@@ -1565,6 +1561,11 @@
       cells.add(r * state.n + i);
       cells.add(i * state.n + c);
     }
+    // 同一颜色区域的其他格子。
+    const groups = Core.regionCells(state.regions, state.n);
+    groups[state.regions[r][c]].forEach(function (cell) {
+      cells.add(cell[0] * state.n + cell[1]);
+    });
     // 周围八格（含斜角）。
     const neighbors = Core.neighbors8(r, c, state.n);
     neighbors.forEach(function (cell) {
@@ -1577,65 +1578,6 @@
         paintCell(rr, cc, 2);
       }
     });
-  }
-
-  function useAutoExclude() {
-    if (state.status !== "playing" || state.loading || state.modalOpen) return;
-    cancelPendingClick();
-    if (state.autosLeft <= 0) {
-      showToast("自动排除次数用完了");
-      return;
-    }
-    clearHintTarget();
-    clearFindXMarks();
-    const logic = Core.propagateLogic(state.regions, state.n, state.board);
-    if (logic.contradiction) {
-      showToast("现在的标记有矛盾，先撤回几步看看吧");
-      return;
-    }
-    const targets = [];
-    for (let r = 0; r < state.n; r += 1) {
-      for (let c = 0; c < state.n; c += 1) {
-        if (
-          state.board[r][c] === 0 &&
-          logic.board[r][c] === 2 &&
-          !state.solutionSet.has(Core.cellKey(r, c))
-        ) {
-          targets.push({ r: r, c: c });
-        }
-      }
-    }
-    if (targets.length === 0) {
-      const hasStar = (function () {
-        for (let r = 0; r < state.n; r += 1) {
-          for (let c = 0; c < state.n; c += 1) {
-            if (
-              state.board[r][c] === 0 &&
-              logic.board[r][c] === 1 &&
-              state.solutionSet.has(Core.cellKey(r, c))
-            ) {
-              return true;
-            }
-          }
-        }
-        return false;
-      })();
-      showToast(
-        hasStar
-          ? "已经能确定一些动物位置了，试试「提示」吧"
-          : "暂时没有能自动排除的格子"
-      );
-      return;
-    }
-    pushHistory();
-    targets.forEach(function (cell) {
-      paintCell(cell.r, cell.c, 2);
-    });
-    state.autosLeft -= 1;
-    state.autosUsed += 1;
-    afterBoardChange();
-    showToast("已自动排除 " + targets.length + " 个格子");
-    playSound("tool");
   }
 
   // ---------------------------------------------------------------------------
@@ -2009,9 +1951,9 @@
       "</div>" +
       '<div class="help-rule">' +
       '<span class="help-rule__num">3</span>' +
-      '<p class="help-rule__text"><strong>动物之间不能相邻。</strong>上下左右和斜角都算相邻。看到 ' +
+      '<p class="help-rule__text"><strong>动物之间不能相邻。</strong>上下左右和斜角都算相邻。放下正确的 ' +
       animal +
-      " 后，周围八格都可以排除。</p>" +
+      " 后，同行、同列、同色区域和周围八格都会自动标 ×。</p>" +
       "</div>" +
       "</section>" +
       '<section class="modal-section">' +
@@ -2019,7 +1961,6 @@
       '<div class="help-tools">' +
       helpTool("search", "查找", "消耗 1 次，只高亮下一步或某一步推理能得出的打叉格，不会一次显示全部；不直接放动物，也不自动打叉。") +
       helpTool("bulb", "提示", "消耗 1 次，高亮一只正确动物的位置并说明判断，不自动落子；双击高亮格可以自行放置。") +
-      helpTool("wand", "自动排除", "消耗 1 次，把当前逻辑能确定不能放动物的空格标成 ×。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
       "</div>" +
@@ -2034,7 +1975,7 @@
       "</section>" +
       '<div class="help-callout">' +
       icon("paw", "icon--solid") +
-      '<p><strong>操作方式：</strong>单击空白格标 ×，再单击 × 取消；双击空白格或 × 尝试放动物；单击动物可以清除。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物；键盘上快速按两次 Enter 或空格键等同于双击。<br>放对动物后，会自动把所在行、列以及周围八格的其他格子标成 ×；放错动物会消耗 1 颗爱心。爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
+      '<p><strong>操作方式：</strong>单击空白格标 ×，再单击 × 取消；双击空白格或 × 尝试放动物；单击动物可以清除。按住一个格子滑动，可以连续给滑过的空白格标 ×（不会覆盖动物），整段滑动可用撤回一次撤销。电脑上也可以在空格子上点右键，直接尝试放动物；键盘上快速按两次 Enter 或空格键等同于双击。<br>放对动物后，会自动把所在行、列、同色区域以及周围八格的其他格子标成 ×；放错动物会消耗 1 颗爱心。爱心用尽或倒计时归零，就会挑战失败。每一关都可以立即重试。</p>' +
       "</div>" +
       '<div class="modal-note">每关只有唯一解。首次生成会用求解器反复验证；棋盘上的颜色区域、钥匙布局和初始可推格都来自同一套生成规则。</div>' +
       '<div class="modal-actions">' +
@@ -2172,9 +2113,12 @@
       if (i !== cat[1]) lineX.push([cat[0], i]);
       if (i !== cat[0]) lineX.push([i, cat[1]]);
     }
-    // 真正放对动物时，同行、同列和周围八格会同时标 ×。
+    // 真正放对动物时，同行、同列、同色区域和周围八格会同时标 ×。
     // 最后一张规则图应展示这个完整集合，而不是只画同行同列。
-    const autoX = lineX.concat(neighborX);
+    const regionX = regionCells.filter(function (cell) {
+      return cell[0] !== cat[0] || cell[1] !== cat[1];
+    });
+    const autoX = lineX.concat(neighborX, regionX);
     return [
       {
         title: "先放下一只动物",
@@ -2214,13 +2158,13 @@
       {
         title: "规则 3：每行每列各一只",
         lead:
-          "每一行、每一列也都只能有一只动物。放对之后，同行、同列和周围八格会一起自动标 ×；放错位置会消耗爱心。把全部动物放完就通关。",
+          "每一行、每一列也都只能有一只动物。放对之后，同行、同列、同色区域和周围八格会一起自动标 ×；放错位置会消耗爱心。把全部动物放完就通关。",
         board: guideBoardHtml({
           n: n,
           regions: regions,
           cat: cat,
           marked: guideSet(autoX),
-          label: "规则三：每行每列只能有一只动物",
+          label: "规则三：同行、同列、同色区域与周围八格",
         }),
       },
     ];
@@ -2676,7 +2620,7 @@
     state.outcomePending = false;
     const animal = state.currentAnimal;
     const n = state.n;
-    const usedTools = state.hintsUsed + state.findsUsed + state.autosUsed;
+    const usedTools = state.hintsUsed + state.findsUsed;
     const title =
       stars === 3 ? "完美通关！" : stars === 2 ? "顺利通关！" : "成功找到全部" + animal.name + "！";
     const subtitle =
@@ -2889,14 +2833,12 @@
     state.maxHearts = puzzle.meta.hearts;
     state.hintsLeft = puzzle.meta.hints;
     state.findsLeft = puzzle.meta.finds;
-    state.autosLeft = puzzle.meta.autos;
     state.totalSeconds = puzzle.meta.seconds;
     state.secondsLeft = puzzle.meta.seconds;
     state.history = [];
     state.mistakes = 0;
     state.hintsUsed = 0;
     state.findsUsed = 0;
-    state.autosUsed = 0;
     state.hintTarget = null;
     state.findXMarks = new Map();
     state.cellCooldown = null;
@@ -3078,10 +3020,6 @@
     els.btnHint.addEventListener("click", function () {
       playSound("click");
       useHint();
-    });
-    els.btnAuto.addEventListener("click", function () {
-      playSound("click");
-      useAutoExclude();
     });
     els.btnColorblind.addEventListener("click", function () {
       if (state.loading || state.modalOpen) return;
@@ -3287,7 +3225,6 @@
         hearts: state.hearts,
         hintsLeft: state.hintsLeft,
         findsLeft: state.findsLeft,
-        autosLeft: state.autosLeft,
         secondsLeft: state.secondsLeft,
         currentAnimal: state.currentAnimal ? state.currentAnimal.id : null,
         puzzle: state.puzzle,
