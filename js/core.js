@@ -877,6 +877,7 @@
     let changed = true;
     let steps = 0;
     let contradiction = false;
+    const placements = [];
 
     function eliminate(r, c) {
       if (board[r][c] !== 0) return false;
@@ -981,6 +982,11 @@
           continue;
         }
         if (unknown.length === 1) {
+          placements.push({
+            r: unknown[0][0],
+            c: unknown[0][1],
+            unitKind: unit.kind,
+          });
           place(unknown[0][0], unknown[0][1]);
         }
       }
@@ -1030,6 +1036,7 @@
     return {
       board: board,
       steps: steps,
+      placements: placements,
       contradiction: contradiction,
       solved:
         !contradiction &&

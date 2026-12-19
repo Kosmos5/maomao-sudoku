@@ -178,6 +178,33 @@ function testPropagation() {
   console.log("PASS 人话式传播器可运行");
 }
 
+function testPropagationPlacements() {
+  const puzzle = core.getGuidePuzzle(1);
+  const logic = core.propagateLogic(puzzle.regions, puzzle.n, null);
+  assert.equal(logic.contradiction, false);
+  assert.equal(logic.solved, true);
+  assert.equal(logic.placements.length, puzzle.n, "应记录每只由传播器放下的动物");
+  const solutionCells = new Set(
+    puzzle.solution.map(function (c, r) {
+      return r + "," + c;
+    })
+  );
+  const seen = new Set();
+  logic.placements.forEach(function (placement) {
+    const key = placement.r + "," + placement.c;
+    assert.ok(
+      ["row", "col", "region"].indexOf(placement.unitKind) !== -1,
+      "放置理由应记录行/列/区域"
+    );
+    assert.equal(logic.board[placement.r][placement.c], 1);
+    assert.ok(solutionCells.has(key), "传播器放置的动物应位于唯一解上");
+    assert.equal(seen.has(key), false, "同一只动物不应重复记录");
+    seen.add(key);
+  });
+  assert.equal(seen.size, puzzle.n);
+  console.log("PASS 传播器记录每只动物的放置理由类型");
+}
+
 function testDeterminism() {
   const a = core.generatePuzzle({ difficulty: "easy", level: 10 });
   const b = core.generatePuzzle({ difficulty: "easy", level: 10 });
@@ -325,6 +352,7 @@ function main() {
   testSolvers();
   testPlayerConflictHelpers();
   testPropagation();
+  testPropagationPlacements();
   testDeterminism();
   testGuideLevels();
   testPatternLevels();

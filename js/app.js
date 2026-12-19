@@ -718,8 +718,8 @@
       ? "查找一个可以确定的格子（剩余 " + state.findsLeft + " 次）"
       : "查找一个可以确定的格子";
     els.btnHint.title = active
-      ? "提示一只动物的位置（剩余 " + state.hintsLeft + " 次）"
-      : "提示一只动物的位置";
+      ? "提示一只动物的位置和原因（剩余 " + state.hintsLeft + " 次）"
+      : "提示一只动物的位置和原因";
     els.btnAuto.title = active
       ? "自动排除可以确定的空格（剩余 " + state.autosLeft + " 次）"
       : "自动排除可以确定的空格";
@@ -1359,6 +1359,113 @@
     playSound("tool");
   }
 
+  function hintSingleReasons(r, c, board) {
+    if (board[r][c] !== 0) return [];
+    const n = state.n;
+    const groups = Core.regionCells(state.regions, n);
+    const reasons = [];
+    function check(kind, cells) {
+      let open = 0;
+      let animals = 0;
+      for (let i = 0; i < cells.length; i += 1) {
+        const value = board[cells[i][0]][cells[i][1]];
+        if (value === 1) animals += 1;
+        else if (value === 0) open += 1;
+      }
+      if (animals === 0 && open === 1) reasons.push({ kind: kind });
+    }
+    const rowCells = [];
+    const colCells = [];
+    for (let i = 0; i < n; i += 1) {
+      rowCells.push([r, i]);
+      colCells.push([i, c]);
+    }
+    check("row", rowCells);
+    check("col", colCells);
+    check("region", groups[state.regions[r][c]]);
+    return reasons;
+  }
+
+  function chooseHintTarget(available, logic) {
+    const availableKeys = new Set(
+      available.map(function (item) {
+        return Core.cellKey(item.r, item.c);
+      })
+    );
+    const contradiction = !!(logic && logic.contradiction);
+    if (!contradiction) {
+      const immediate = [];
+      available.forEach(function (item) {
+        if (state.board[item.r][item.c] !== 0) return;
+        const reasons = hintSingleReasons(item.r, item.c, state.board);
+        if (reasons.length > 0) {
+          immediate.push({
+            r: item.r,
+            c: item.c,
+            reasonType: "single",
+            reasons: reasons,
+          });
+        }
+      });
+      if (immediate.length > 0) {
+        immediate.sort(function (a, b) {
+          return (
+            b.reasons.length - a.reasons.length ||
+            a.r - b.r ||
+            a.c - b.c
+          );
+        });
+        return immediate[0];
+      }
+      if (logic && Array.isArray(logic.placements)) {
+        for (let i = 0; i < logic.placements.length; i += 1) {
+          const placement = logic.placements[i];
+          const key = Core.cellKey(placement.r, placement.c);
+          if (!availableKeys.has(key)) continue;
+          if (!state.solutionSet.has(key)) continue;
+          return {
+            r: placement.r,
+            c: placement.c,
+            reasonType: "logic",
+            reasons: [{ kind: placement.unitKind }],
+          };
+        }
+      }
+    }
+    return {
+      r: available[0].r,
+      c: available[0].c,
+      reasonType: "solution",
+      contradiction: contradiction,
+    };
+  }
+
+  function hintUnitName(r, c, kind) {
+    if (kind === "row") return "第 " + (r + 1) + " 行";
+    if (kind === "col") return "第 " + (c + 1) + " 列";
+    return "这个颜色区域";
+  }
+
+  function hintReasonText(choice) {
+    if (choice.contradiction) {
+      return "当前标记有矛盾，这一格按本关唯一解给出；建议先撤回几步检查 ×。";
+    }
+    if (choice.reasonType === "single") {
+      return (
+        hintUnitName(choice.r, choice.c, choice.reasons[0].kind) +
+        "只剩这一格能放动物。"
+      );
+    }
+    if (choice.reasonType === "logic") {
+      return (
+        "按当前盘面做基础排除后，" +
+        hintUnitName(choice.r, choice.c, choice.reasons[0].kind) +
+        "只剩这一格能放动物。"
+      );
+    }
+    return "这一格来自本关唯一解；当前盘面还没有出现能一步锁定它的理由。";
+  }
+
   function useHint() {
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
     cancelPendingClick();
@@ -1372,11 +1479,15 @@
       if (state.board[r][c] !== 1) available.push({ r: r, c: c });
     }
     if (available.length === 0) return;
-    const target = available[0];
+    const logic = Core.propagateLogic(state.regions, state.n, state.board);
+    const choice = chooseHintTarget(available, logic);
+    const target = { r: choice.r, c: choice.c };
+    const reason = hintReasonText(choice);
     clearFindTarget();
     pushHistory();
     paintCell(target.r, target.c, 1);
-    // 提示同时把能直接排除的格子标成 ×（不自动放其他动物）。
+    // 提示会选当前盘面最容易解释的一只正确答案；能直接推出时优先用“只剩一格”，
+    // 否则用基础传播中的放置理由；最后才回退到本关唯一解。
     markDirectExclusions(target.r, target.c);
     state.hintsLeft -= 1;
     state.hintsUsed += 1;
@@ -1389,10 +1500,18 @@
       }, 1000);
     }
     showToast(
-      "提示：第 " + (target.r + 1) + " 行第 " + (target.c + 1) + " 列是" + state.currentAnimal.name
+      "提示：第 " +
+        (target.r + 1) +
+        " 行第 " +
+        (target.c + 1) +
+        " 列是" +
+        state.currentAnimal.name +
+        "。为什么？" +
+        reason,
+      5200
     );
     playSound("hint");
-    announce("提示已放置一只" + state.currentAnimal.name);
+    announce("提示已放置一只" + state.currentAnimal.name + "。" + reason);
     checkForWin();
   }
 
@@ -1855,7 +1974,7 @@
       '<div class="modal-section-title">怎么操作</div>' +
       '<div class="help-tools">' +
       helpTool("search", "查找", "消耗 1 次，高亮一个只靠当前标记就能确定的格子：可能是一只动物，也可能是一个可以排除的空格。") +
-      helpTool("bulb", "提示", "消耗 1 次，直接放下一只正确的动物，并自动标出同行、同列及周围八格的 ×。") +
+      helpTool("bulb", "提示", "消耗 1 次，直接放下一只正确的动物，自动标出同行、同列及周围八格的 ×，并说明为什么这一格能确定。") +
       helpTool("wand", "自动排除", "消耗 1 次，把当前逻辑能确定不能放动物的空格标成 ×。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
