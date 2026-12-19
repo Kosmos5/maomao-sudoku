@@ -2009,6 +2009,9 @@
       if (i !== cat[1]) lineX.push([cat[0], i]);
       if (i !== cat[0]) lineX.push([i, cat[1]]);
     }
+    // 真正放对动物时，同行、同列和周围八格会同时标 ×。
+    // 最后一张规则图应展示这个完整集合，而不是只画同行同列。
+    const autoX = lineX.concat(neighborX);
     return [
       {
         title: "先放下一只动物",
@@ -2036,7 +2039,7 @@
       {
         title: "规则 2：动物不能相邻",
         lead:
-          "上下左右和四个斜角都不能有另一只动物。放对之后，同一行、同一列和周围八格会自动标 ×；也可以按住滑动快速标 ×。",
+          "上下左右和四个斜角都不能有另一只动物，所以动物周围八格要先排除；也可以按住滑动快速标 ×。",
         board: guideBoardHtml({
           n: n,
           regions: regions,
@@ -2048,12 +2051,12 @@
       {
         title: "规则 3：每行每列各一只",
         lead:
-          "每一行、每一列也都只能有一只动物。把全部动物放完就通关。放错位置会消耗爱心，放对之后会自动排除同行、同列和周围八格。",
+          "每一行、每一列也都只能有一只动物。放对之后，同行、同列和周围八格会一起自动标 ×；放错位置会消耗爱心。把全部动物放完就通关。",
         board: guideBoardHtml({
           n: n,
           regions: regions,
           cat: cat,
-          marked: guideSet(lineX),
+          marked: guideSet(autoX),
           label: "规则三：每行每列只能有一只动物",
         }),
       },
