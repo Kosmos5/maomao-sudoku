@@ -1506,7 +1506,7 @@
       (target.c + 1) +
       " 列是" +
       state.currentAnimal.name +
-      (reason ? "。为什么？" + reason : "");
+      (reason ? "。" + reason : "");
     showToast(hintMessage, reason ? 5200 : 2800);
     playSound("hint");
     announce("提示已放置一只" + state.currentAnimal.name + (reason ? "。" + reason : ""));
