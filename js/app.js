@@ -1463,7 +1463,7 @@
         "只剩这一格能放动物。"
       );
     }
-    return "这一格来自本关唯一解；当前盘面还没有出现能一步锁定它的理由。";
+    return "如果该格不是正确位置的话，此关没有正确解。";
   }
 
   function useHint() {
@@ -1499,19 +1499,17 @@
         cell.classList.remove("just-hinted");
       }, 1000);
     }
-    showToast(
+    const hintMessage =
       "提示：第 " +
-        (target.r + 1) +
-        " 行第 " +
-        (target.c + 1) +
-        " 列是" +
-        state.currentAnimal.name +
-        "。为什么？" +
-        reason,
-      5200
-    );
+      (target.r + 1) +
+      " 行第 " +
+      (target.c + 1) +
+      " 列是" +
+      state.currentAnimal.name +
+      (reason ? "。为什么？" + reason : "");
+    showToast(hintMessage, reason ? 5200 : 2800);
     playSound("hint");
-    announce("提示已放置一只" + state.currentAnimal.name + "。" + reason);
+    announce("提示已放置一只" + state.currentAnimal.name + (reason ? "。" + reason : ""));
     checkForWin();
   }
 
@@ -1974,7 +1972,7 @@
       '<div class="modal-section-title">怎么操作</div>' +
       '<div class="help-tools">' +
       helpTool("search", "查找", "消耗 1 次，高亮一个只靠当前标记就能确定的格子：可能是一只动物，也可能是一个可以排除的空格。") +
-      helpTool("bulb", "提示", "消耗 1 次，直接放下一只正确的动物，自动标出同行、同列及周围八格的 ×，并说明为什么这一格能确定。") +
+      helpTool("bulb", "提示", "消耗 1 次，直接放下一只正确的动物，自动标出同行、同列及周围八格的 ×，并说明原因；如果没有单步推理，会说明这一格是唯一解所需的位置。") +
       helpTool("wand", "自动排除", "消耗 1 次，把当前逻辑能确定不能放动物的空格标成 ×。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
