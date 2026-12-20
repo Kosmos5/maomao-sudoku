@@ -1430,8 +1430,99 @@
     return null;
   }
 
-  function findGroupReason(group, direct) {
-    if (!direct) return "按当前盘面的基础排除，这些格子可以打叉。";
+  function findPlacementForCell(r, c, logic) {
+    const placements =
+      logic && Array.isArray(logic.placements) ? logic.placements : [];
+    for (let i = 0; i < placements.length; i += 1) {
+      if (placements[i].r === r && placements[i].c === c) return placements[i];
+    }
+    return null;
+  }
+
+  function findUnitAnimalInLogic(unitKind, unitIndex, logic) {
+    const cells = findUnitCells(unitKind, unitIndex);
+    for (let i = 0; i < cells.length; i += 1) {
+      const r = cells[i][0];
+      const c = cells[i][1];
+      if (logic && logic.board && logic.board[r][c] === 1) return { r: r, c: c };
+    }
+    return null;
+  }
+
+  function findPlacementUnitLabel(animal, placement) {
+    if (placement.unitKind === "row") return "第 " + (animal.r + 1) + " 行";
+    if (placement.unitKind === "col") return "第 " + (animal.c + 1) + " 列";
+    return "这个颜色区域";
+  }
+
+  function findGroupReason(group, direct, logic) {
+    if (!direct) {
+      if (group.type === "unit-has-animal") {
+        const label = findUnitLabel(group.unitKind, group.unitIndex);
+        const animal = findUnitAnimalInLogic(
+          group.unitKind,
+          group.unitIndex,
+          logic
+        );
+        const placement = animal
+          ? findPlacementForCell(animal.r, animal.c, logic)
+          : null;
+        if (animal && placement) {
+          const placementLabel = findPlacementUnitLabel(animal, placement);
+          if (placement.unitKind === group.unitKind) {
+            return (
+              "继续按基础排除后，" +
+              placementLabel +
+              "只剩一个能放动物的位置，所以" +
+              label +
+              "的其他格子可以打叉。"
+            );
+          }
+          return (
+            "继续按基础排除后，" +
+            placementLabel +
+            "只剩一个能放动物的位置，这只动物位于" +
+            label +
+            "，所以" +
+            label +
+            "的其他格子可以打叉。"
+          );
+        }
+        return (
+          "继续按基础排除后，" +
+          label +
+          "已经有动物，所以" +
+          label +
+          "的其他格子可以打叉。"
+        );
+      }
+      if (group.type === "neighbor") {
+        const animal = { r: group.animalR, c: group.animalC };
+        const placement = findPlacementForCell(animal.r, animal.c, logic);
+        if (placement) {
+          return (
+            "继续按基础排除后，" +
+            findPlacementUnitLabel(animal, placement) +
+            "只剩一个能放动物的位置，动物确定后，它周围八格可以打叉。"
+          );
+        }
+        return "继续按基础排除后，这只动物周围八格可以打叉。";
+      }
+      if (group.type === "subset") {
+        const labelA = findUnitLabel(group.aKind, group.aIndex);
+        const labelB = findUnitLabel(group.bKind, group.bIndex);
+        return (
+          "继续按基础排除后，" +
+          labelA +
+          "的候选都落在" +
+          labelB +
+          "，所以" +
+          labelB +
+          "的其他格子可以打叉。"
+        );
+      }
+      return "继续按基础排除后，这些格子可以打叉。";
+    }
     if (group.type === "unit-has-animal") {
       const label = findUnitLabel(group.unitKind, group.unitIndex);
       return label + "已经有动物，所以" + label + "的其他格子可以打叉。";
@@ -1503,7 +1594,7 @@
       return;
     }
     const targets = chosen.cells;
-    const reason = findGroupReason(chosen.group, chosen.direct);
+    const reason = findGroupReason(chosen.group, chosen.direct, logic);
     highlightFindXMarks(targets);
     state.findsLeft -= 1;
     state.findsUsed += 1;
@@ -2078,7 +2169,7 @@
       '<section class="modal-section">' +
       '<div class="modal-section-title">怎么操作</div>' +
       '<div class="help-tools">' +
-      helpTool("search", "查找", "消耗 1 次，只高亮下一步或某一步推理能得出的打叉格，并说明这组格可以打叉的依据；不会一次显示全部，不直接放动物，也不自动打叉。") +
+      helpTool("search", "查找", "消耗 1 次，只高亮下一步或某一步推理能得出的打叉格，并说明这组格可以打叉的依据；需要先确定动物时，会说明是哪一行、列或颜色区域只剩一个位置。不会一次显示全部，不直接放动物，也不自动打叉。") +
       helpTool("bulb", "提示", "消耗 1 次，高亮一只正确动物的位置并说明判断，不自动落子；双击高亮格可以自行放置。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
