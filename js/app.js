@@ -715,8 +715,8 @@
     setBadge(els.badgeHint, state.hintsLeft);
     els.btnUndo.title = "撤回上一步（Ctrl+Z）";
     els.btnFind.title = active
-      ? "查找一步能推断的打叉格（剩余 " + state.findsLeft + " 次）"
-      : "查找一步能推断的打叉格";
+      ? "查找一步能推断的打叉格并说明依据（剩余 " + state.findsLeft + " 次）"
+      : "查找一步能推断的打叉格并说明依据";
     els.btnHint.title = active
       ? "提示一只正确动物的位置和判断（剩余 " + state.hintsLeft + " 次）"
       : "提示一只正确动物的位置和判断";
@@ -1348,6 +1348,118 @@
   // 道具
   // ---------------------------------------------------------------------------
 
+  function findUnitCells(kind, index) {
+    const n = state.n;
+    const cells = [];
+    if (kind === "row") {
+      for (let c = 0; c < n; c += 1) cells.push([index, c]);
+      return cells;
+    }
+    if (kind === "col") {
+      for (let r = 0; r < n; r += 1) cells.push([r, index]);
+      return cells;
+    }
+    return Core.regionCells(state.regions, n)[index] || [];
+  }
+
+  function findUnitLabel(kind, index) {
+    if (kind === "row") return "第 " + (index + 1) + " 行";
+    if (kind === "col") return "第 " + (index + 1) + " 列";
+    return "这个颜色区域";
+  }
+
+  // 只有当某个排除分组能直接从当前盘面看出来时，才用具体规则解释。
+  function findGroupDirectCells(group) {
+    if (!group) return null;
+    const n = state.n;
+    function openCell(r, c) {
+      return state.board[r][c] === 0 && !state.solutionSet.has(Core.cellKey(r, c));
+    }
+    if (group.type === "unit-has-animal") {
+      const cells = findUnitCells(group.unitKind, group.unitIndex);
+      const hasAnimal = cells.some(function (cell) {
+        return state.board[cell[0]][cell[1]] === 1;
+      });
+      if (!hasAnimal) return null;
+      const out = [];
+      cells.forEach(function (cell) {
+        if (openCell(cell[0], cell[1])) out.push({ r: cell[0], c: cell[1] });
+      });
+      return out.length > 0 ? out : null;
+    }
+    if (group.type === "neighbor") {
+      if (state.board[group.animalR][group.animalC] !== 1) return null;
+      const out = [];
+      Core.neighbors8(group.animalR, group.animalC, n).forEach(function (cell) {
+        if (openCell(cell[0], cell[1])) out.push({ r: cell[0], c: cell[1] });
+      });
+      return out.length > 0 ? out : null;
+    }
+    if (group.type === "subset") {
+      const unitsA = findUnitCells(group.aKind, group.aIndex);
+      const unitsB = findUnitCells(group.bKind, group.bIndex);
+      let aHasAnimal = false;
+      const aCandidates = [];
+      const aKeys = new Set();
+      unitsA.forEach(function (cell) {
+        if (state.board[cell[0]][cell[1]] === 1) aHasAnimal = true;
+        else if (state.board[cell[0]][cell[1]] === 0) {
+          const key = cell[0] + "," + cell[1];
+          aCandidates.push(cell);
+          aKeys.add(key);
+        }
+      });
+      if (aHasAnimal || aCandidates.length === 0) return null;
+      const bKeys = new Set(
+        unitsB.map(function (cell) {
+          return cell[0] + "," + cell[1];
+        })
+      );
+      const allInside = aCandidates.every(function (cell) {
+        return bKeys.has(cell[0] + "," + cell[1]);
+      });
+      if (!allInside) return null;
+      const out = [];
+      unitsB.forEach(function (cell) {
+        if (openCell(cell[0], cell[1]) && !aKeys.has(cell[0] + "," + cell[1])) {
+          out.push({ r: cell[0], c: cell[1] });
+        }
+      });
+      return out.length > 0 ? out : null;
+    }
+    return null;
+  }
+
+  function findGroupReason(group, direct) {
+    if (!direct) return "按当前盘面的基础排除，这些格子可以打叉。";
+    if (group.type === "unit-has-animal") {
+      const label = findUnitLabel(group.unitKind, group.unitIndex);
+      return label + "已经有动物，所以" + label + "的其他格子可以打叉。";
+    }
+    if (group.type === "subset") {
+      const labelA = findUnitLabel(group.aKind, group.aIndex);
+      const labelB = findUnitLabel(group.bKind, group.bIndex);
+      return (
+        labelA +
+        "的候选都在" +
+        labelB +
+        "，所以" +
+        labelB +
+        "的其他格子可以打叉。"
+      );
+    }
+    if (group.type === "neighbor") {
+      return (
+        "第 " +
+        (group.animalR + 1) +
+        " 行第 " +
+        (group.animalC + 1) +
+        " 列的动物周围八格不能放动物，所以这些格子可以打叉。"
+      );
+    }
+    return "按当前盘面的基础排除，这些格子可以打叉。";
+  }
+
   function useFind() {
     if (state.status !== "playing" || state.loading || state.modalOpen) return;
     cancelPendingClick();
@@ -1362,11 +1474,12 @@
       showToast("现在的标记有矛盾，先撤回几步看看吧");
       return;
     }
-    // 只取第一组仍有未打叉格子的排除分组，避免把所有可推 X 一次显示。
+    // 只取一组排除，并优先选择当前盘面能直接说明理由的那一组。
     const groups = Array.isArray(logic.eliminationGroups)
       ? logic.eliminationGroups
       : [];
-    let targets = [];
+    let fallback = null;
+    let chosen = null;
     for (let i = 0; i < groups.length; i += 1) {
       const group = groups[i];
       if (!group || !Array.isArray(group.cells)) continue;
@@ -1376,25 +1489,31 @@
           !state.solutionSet.has(Core.cellKey(cell.r, cell.c))
         );
       });
-      if (cells.length > 0) {
-        targets = cells;
+      if (cells.length === 0) continue;
+      if (!fallback) fallback = { group: group, cells: cells, direct: false };
+      const directCells = findGroupDirectCells(group);
+      if (directCells && directCells.length > 0) {
+        chosen = { group: group, cells: directCells, direct: true };
         break;
       }
     }
-    if (targets.length === 0) {
+    if (!chosen) chosen = fallback;
+    if (!chosen) {
       showToast("暂时没有下一步能推断的打叉格，可以试试提示");
       return;
     }
+    const targets = chosen.cells;
+    const reason = findGroupReason(chosen.group, chosen.direct);
     highlightFindXMarks(targets);
     state.findsLeft -= 1;
     state.findsUsed += 1;
     afterBoardChange();
     showToast(
-      "查找：已高亮下一步能推断的 " + targets.length + " 个可以打叉的格子。",
-      5200
+      "查找：已高亮 " + targets.length + " 个可以打叉的格子。" + reason,
+      6000
     );
     playSound("tool");
-    announce("已高亮下一步能推断的 " + targets.length + " 个可以打叉的格子");
+    announce("查找：" + reason);
   }
 
   function hintSingleReasons(r, c, board) {
@@ -1959,7 +2078,7 @@
       '<section class="modal-section">' +
       '<div class="modal-section-title">怎么操作</div>' +
       '<div class="help-tools">' +
-      helpTool("search", "查找", "消耗 1 次，只高亮下一步或某一步推理能得出的打叉格，不会一次显示全部；不直接放动物，也不自动打叉。") +
+      helpTool("search", "查找", "消耗 1 次，只高亮下一步或某一步推理能得出的打叉格，并说明这组格可以打叉的依据；不会一次显示全部，不直接放动物，也不自动打叉。") +
       helpTool("bulb", "提示", "消耗 1 次，高亮一只正确动物的位置并说明判断，不自动落子；双击高亮格可以自行放置。") +
       helpTool("undo", "撤回", "撤销上一步棋盘变化。撤回不会退回已经消耗的提示次数和爱心。") +
       helpTool("eye", "色盲模式", "在每个格子里显示区域编号，不只靠颜色分辨区域。") +
